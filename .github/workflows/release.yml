@@ -1,0 +1,40 @@
+name: Release
+
+# Publishes the build of the tagged commit that already passed every test on master, instead of building it again.
+# Push the commit first, wait for the Mac build, then push the tag. Can also be started by hand for an existing tag.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release, such as v1.0.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - run: |
+          COMMIT=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          RUN=$(gh run list --workflow mac.yml --branch master --event push --commit "$COMMIT" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$RUN" ]; then
+            echo "::error::No successful Mac build of $COMMIT on master"
+            exit 1
+          fi
+          echo "Releasing $TAG ($COMMIT) from build $RUN"
+          gh run download "$RUN" --name Blackglass-mac
+          sha256sum Blackglass.zip | tee Blackglass.zip.sha256
+          gh release create "$TAG" Blackglass.zip Blackglass.zip.sha256 --verify-tag --prerelease --title "Blackglass $TAG" \
+            --notes "Apple Silicon, macOS 13 or later. [How to install](https://github.com/$GH_REPO/blob/master/docs/install.md)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}

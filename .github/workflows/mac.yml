@@ -3,7 +3,6 @@ name: Mac
 on:
   push:
     branches: [master]
-    tags: ['v*']
     paths-ignore: ['**.md', 'docs/**', 'tools/**', 'pc/**']
   pull_request:
   workflow_dispatch:
@@ -127,21 +126,3 @@ jobs:
             build/*.png
             build/*.log
             build/screens
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: Blackglass-mac
-      - run: |
-          sha256sum Blackglass.zip > Blackglass.zip.sha256
-          gh release create "$TAG" Blackglass.zip Blackglass.zip.sha256 --repo "$GITHUB_REPOSITORY" --prerelease --title "Blackglass $TAG" \
-            --notes "Apple Silicon, macOS 13 or later. [How to install](https://github.com/$GITHUB_REPOSITORY/blob/master/docs/install.md)"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
