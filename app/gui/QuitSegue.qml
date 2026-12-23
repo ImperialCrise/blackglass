@@ -10,7 +10,7 @@ Item {
     property Session nextSession : null
     property string nextAppName : ""
 
-    property string stageText : qsTr("Quitting %1...").arg(appName)
+    property string stageText : appName === "Desktop" ? qsTr("Closing the session…") : qsTr("Closing %1…").arg(appName)
 
     function quitAppCompleted(error)
     {
@@ -58,23 +58,23 @@ Item {
         ComputerManager.quitAppCompleted.disconnect(quitAppCompleted)
     }
 
-    Row {
+    Column {
         anchors.centerIn: parent
-        spacing: 5
+        spacing: 20
 
         BusyIndicator {
             id: stageSpinner
+            anchors.horizontalCenter: parent.horizontalCenter
             running: visible
         }
 
-        Label {
+        Text {
             id: stageLabel
-            height: stageSpinner.height
+            textFormat: Text.PlainText
             text: stageText
-            font.pointSize: 20
-            verticalAlignment: Text.AlignVCenter
-
-            wrapMode: Text.Wrap
+            color: Theme.text
+            font.pixelSize: 20
+            font.weight: Font.DemiBold
         }
     }
 

@@ -1,5 +1,15 @@
 <RCC>
     <qresource prefix="/">
+        <file>gui/qmldir</file>
+        <file>gui/Theme.qml</file>
+        <file>gui/PillButton.qml</file>
+        <file>gui/Segmented.qml</file>
+        <file>gui/Glyph.qml</file>
+        <file>gui/GlassScreen.qml</file>
+        <file>gui/ModePicker.qml</file>
+        <file>gui/SetupSteps.qml</file>
+        <file>gui/SettingToggle.qml</file>
+        <file>gui/SettingChoice.qml</file>
         <file>gui/main.qml</file>
         <file>gui/PcView.qml</file>
         <file>gui/AppView.qml</file>

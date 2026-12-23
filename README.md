@@ -1,114 +1,101 @@
-# Moonlight PC
+<img src="docs/images/icon.png" width="112" alt="">
 
-[Moonlight PC](https://moonlight-stream.org) is an open source PC client for NVIDIA GameStream and [Sunshine](https://github.com/LizardByte/Sunshine).
+# Blackglass
 
-Moonlight also has mobile versions for [Android](https://github.com/moonlight-stream/moonlight-android) and [iOS](https://github.com/moonlight-stream/moonlight-ios).
+**Your Windows PC, full screen on your Mac, controlled from the notch.**
 
-You can follow development on our [Discord server](https://moonlight-stream.org/discord) and help translate Moonlight into your language on [Weblate](https://hosted.weblate.org/projects/moonlight/moonlight-qt/).
+![The Blackglass menu opening from the MacBook notch](docs/images/notch-menu.gif)
 
- [![Build](https://img.shields.io/github/actions/workflow/status/moonlight-stream/moonlight-qt/build.yml?branch=master)](https://github.com/moonlight-stream/moonlight-qt/actions/workflows/build.yml?query=branch%3Amaster)
- [![Downloads](https://img.shields.io/github/downloads/moonlight-stream/moonlight-qt/total)](https://github.com/moonlight-stream/moonlight-qt/releases)
- [![Translation Status](https://hosted.weblate.org/widgets/moonlight/-/moonlight-qt/svg-badge.svg)](https://hosted.weblate.org/projects/moonlight/moonlight-qt/)
+Blackglass is a Mac app that shows your Windows PC pixel for pixel, with very low delay. It is a fork of
+[Moonlight](https://github.com/moonlight-stream/moonlight-qt) and connects to
+[Sunshine](https://github.com/LizardByte/Sunshine), the free streaming server you install on the PC.
+There is no account, no subscription, and no server in the middle: your Mac talks directly to your PC.
 
-## Features
- - Hardware accelerated video decoding on Windows, Mac, and Linux
- - H.264, HEVC, and AV1 codec support (AV1 requires Sunshine and a supported host GPU)
- - YUV 4:4:4 support (Sunshine only)
- - HDR streaming support
- - 7.1 surround sound audio support
- - 10-point multitouch support (Sunshine only)
- - Gamepad support with force feedback and motion controls for up to 16 players
- - Support for both pointer capture (for games) and direct mouse control (for remote desktop)
- - Support for passing system-wide keyboard shortcuts like Alt+Tab to the host
- 
-## Downloads
-- [Windows, macOS, and Steam Link](https://github.com/moonlight-stream/moonlight-qt/releases)
-- [Snap (for Ubuntu-based Linux distros)](https://snapcraft.io/moonlight)
-- [Flatpak (for other Linux distros)](https://flathub.org/apps/details/com.moonlight_stream.Moonlight)
-- [AppImage](https://github.com/moonlight-stream/moonlight-qt/releases)
-- [Raspberry Pi 4 and 5](https://github.com/moonlight-stream/moonlight-docs/wiki/Installing-Moonlight-Qt-on-Raspberry-Pi-4)
-- [Generic ARM 32-bit and 64-bit Debian packages](https://github.com/moonlight-stream/moonlight-docs/wiki/Installing-Moonlight-Qt-on-ARM%E2%80%90based-Single-Board-Computers) (not for Raspberry Pi)
-- [Experimental RISC-V Debian packages](https://github.com/moonlight-stream/moonlight-docs/wiki/Installing-Moonlight-Qt-on-RISC%E2%80%90V-Single-Board-Computers)
-- [NVIDIA Jetson and Nintendo Switch (Ubuntu L4T)](https://github.com/moonlight-stream/moonlight-docs/wiki/Installing-Moonlight-Qt-on-Linux4Tegra-(L4T)-Ubuntu)
+**[Install it in about 20 minutes](docs/install.md)** · [Download](https://github.com/ImperialCrise/blackglass/releases) · [PC companion](https://github.com/ImperialCrise/blackglass-companion)
 
-### Nightly Builds
-- [Downloads](https://nightly.link/moonlight-stream/moonlight-qt/workflows/build/master)
+## What it adds to Moonlight
 
-#### Special Thanks
+### The notch
 
-[![Hosted By: Cloudsmith](https://img.shields.io/badge/OSS%20hosting%20by-cloudsmith-blue?logo=cloudsmith&style=flat-square)](https://cloudsmith.com)
+Push the pointer against the top of the screen and the menu flows out of the notch. The rest of the time, the
+notch quietly shows the frame rate and the network delay. A small light crosses the line while the PC answers,
+and stops when it does not.
 
-Hosting for Moonlight's Debian and L4T package repositories is graciously provided for free by [Cloudsmith](https://cloudsmith.com).
+![Live frame rate and delay on each side of the notch](docs/images/notch-island.png)
 
-## Building
+In a window, a small white bar at the top of the picture does the same: hover it to open the menu and go back to full screen.
 
-### Windows Build Requirements
-* Qt 6.11 SDK or later (earlier versions may work but are not officially supported)
-* [Visual Studio 2026](https://visualstudio.microsoft.com/downloads/) (Community edition is fine)
-* Select **MSVC** option during Qt installation. MinGW is not supported.
-* [7-Zip](https://www.7-zip.org/) (only if building installers for non-development PCs)
-* Graphics Tools (only if running debug builds)
-  * Install "Graphics Tools" in the Optional Features page of the Windows Settings app.
-  * Alternatively, run `dism /online /add-capability /capabilityname:Tools.Graphics.DirectX~~~~0.0.1.0` and reboot.
+When Windows shows something useful right behind the notch (the capture tool, a recording or screen sharing bar...), the
+picture slides down to clear it, then goes back up. Swipe two fingers on the notch, or press Cmd + Control + ↓ or ↑, to do it yourself.
 
-### macOS Build Requirements
-* Qt 6.11 SDK or later (earlier versions may work but are not officially supported)
-* Xcode 15 or later (earlier versions may work but are not officially supported)
-* [create-dmg](https://github.com/sindresorhus/create-dmg) (only if building DMGs for use on non-development Macs)
+Choose **Desktop** or **Game**, and the notch tells you what just changed:
 
-### Linux/Unix Build Requirements
-* Qt 6 is recommended, but Qt 5.12 or later is also supported (replace `qmake6` with `qmake` when using Qt 5).
-* GCC or Clang
-* FFmpeg 4.0 or later
-* Install the required packages:
-  * Debian/Ubuntu:
-    * Base Requirements: `libegl1-mesa-dev libgl1-mesa-dev libopus-dev libsdl2-dev libsdl2-ttf-dev libssl-dev libavcodec-dev libavformat-dev libswscale-dev libva-dev libvdpau-dev libxkbcommon-dev wayland-protocols libdrm-dev libexpat1-dev`
-    * Qt 6 (Recommended): `qt6-base-dev qt6-declarative-dev libqt6svg6-dev qt6-wayland qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-layouts qml6-module-qtqml-workerscript qml6-module-qtquick-window qml6-module-qtquick`
-    * Qt 5: `qtbase5-dev qt5-qmake qtdeclarative5-dev qtquickcontrols2-5-dev qml-module-qtquick-controls2 qml-module-qtquick-layouts qml-module-qtquick-window2 qml-module-qtquick2 qtwayland5`
-  * RedHat/Fedora (RPM Fusion repo required):
-    * Base Requirements: `openssl-devel SDL2-devel SDL2_ttf-devel ffmpeg-devel libva-devel libvdpau-devel opus-devel pulseaudio-libs-devel alsa-lib-devel libdrm-devel expat-devel`
-    * Qt 6 (Recommended): `qt6-qtsvg-devel qt6-qtdeclarative-devel`
-    * Qt 5: `qt5-qtsvg-devel qt5-qtquickcontrols2-devel`
-* Building the Vulkan renderer requires a `libplacebo-dev`/`libplacebo-devel` version of at least v7.349.0 and FFmpeg 6.1 or later.
+![Switching to Game mode, then back to the desktop](docs/images/notch-modes.gif)
 
-### Steam Link Build Requirements
-* [Steam Link SDK](https://github.com/ValveSoftware/steamlink-sdk) cloned on your build system
-* STEAMLINK_SDK_PATH environment variable set to the Steam Link SDK path
+When a Windows app wants your microphone or camera, the notch asks first:
 
-**Steam Link Hardware Limitations**  
-Moonlight builds for Steam Link are subject to hardware limitations of the Steam Link device:
-* Maximum resolution: **1080p (1920x1080)**
-* Maximum framerate: **60 FPS**
-* Maximum video bitrate: **40 Mbps**
-* **HDR streaming is not supported** on the original hardware
+![Discord asks for the microphone, and the notch lets you allow it](docs/images/notch-question.gif)
 
-### Docker containers
-If you want to use Docker for building, look at [this repo](https://github.com/cgutman/moonlight-packaging) containing canonical containers
-for different architectures, which handle building deps and extra linking for you.
+Behind the arrow: microphone, camera, sending files, all windows, Start, statistics and more.
+On a Mac without a notch, the menu drops from the top edge.
 
-### Build Setup Steps
-1. Install the latest Qt SDK (and optionally, the Qt Creator IDE) from https://www.qt.io/download
-    * You can install Qt via Homebrew on macOS, but you will need to use `brew install qt --with-debug` to be able to create debug builds of Moonlight.
-    * You may also use your Linux distro's package manager for the Qt SDK as long as the packages are Qt 5.12 or later.
-    * This step is not required for building on Steam Link, because the Steam Link SDK includes Qt 5.14.
-2. Download submodules and dependencies
-    * Run `git submodule update --init --recursive` from within `moonlight-qt/`.
-    * On Windows and macOS, you must also run `setup-deps.ps1` (Windows) or `setup-deps.py` (macOS).
-    * Perform these steps each time you pull new changes from the Git repository.
-3. Open the project in Qt Creator or build from qmake on the command line.
-    * To build a binary for use on non-development machines, use the scripts in the `scripts` folder.
-        * For Windows builds, use `scripts\build-arch.bat` and `scripts\generate-bundle.bat`. Execute these scripts from the root of the repository within a Qt command prompt. Ensure  7-Zip binary directory is on your `%PATH%`.
-        * For macOS builds, use `scripts/generate-dmg.sh`. Execute this script from the root of the repository and ensure Qt's `bin` folder is in your `$PATH`.
-        * For Steam Link builds, run `scripts/build-steamlink-app.sh` from the root of the repository.
-    * To build from the command line for development use on macOS or Linux, run `qmake6 moonlight-qt.pro` then `make debug` or `make release`.
-        * The final binary will be placed in `app/moonlight`.
-    * To create an embedded build for a single-purpose device, use `qmake6 "CONFIG+=embedded" moonlight-qt.pro` and build normally.
-        * This build will lack windowed mode, Discord/Help links, and other features that don't make sense on an embedded device.
-        * For platforms with poor GPU performance, add `"CONFIG+=gpuslow"` to prefer direct KMSDRM rendering over GL/Vulkan renderers. Direct KMSDRM rendering can use dedicated YUV/RGB conversion and scaling hardware rather than slower GPU shaders for these operations.
+![The whole menu](docs/images/notch-menu-more.png)
 
-## Contribute
-1. Fork us
-2. Write code
-3. Send Pull Requests
+### It feels like one computer
 
-Check out our [website](https://moonlight-stream.org) for project links and information.
+- **Pixel-perfect picture.** The PC takes the exact resolution of your Mac, including the strips beside the notch.
+- **Mac shortcuts.** Cmd + C, V, A or Z do what you expect in Windows. In Game mode, keys stay untouched.
+- **Zero-lag pointer.** In Desktop mode the Mac draws the cursor itself, with the shape Windows wants. \*
+- **Shared clipboard.** Copy on one side, paste on the other: text and pictures. \*
+- **Automatic Game mode.** A game fills the PC screen, the mouse switches to game mode by itself. \*
+- **Files and screenshots.** Send files to the PC; Mac screenshots are ready to paste in Windows. \*
+- **Microphone and camera.** Windows apps see your Mac's microphone and camera, only while they use them. \*
+
+\* Needs the small [PC companion](https://github.com/ImperialCrise/blackglass-companion). Everything else works with Sunshine alone.
+
+### It comes back by itself
+
+- **Wake and connect.** One button wakes the sleeping PC and opens it as soon as it answers.
+- **Reconnects.** When the Wi-Fi drops, your screen returns by itself, for up to five minutes.
+- **Six languages.** English, French, Spanish, German, Italian and Portuguese.
+
+![Three PCs on the home screen, one of them asleep](docs/images/home.png)
+
+### The PC side is just as simple
+
+[Blackglass Companion](https://github.com/ImperialCrise/blackglass-companion) sits near the clock and takes care of Sunshine for you.
+Allowing a new Mac takes four digits:
+
+<img src="docs/images/companion.gif" width="460" alt="The companion's panel: a Mac asks to connect, the code is typed, the Mac is allowed">
+
+<sub>The animations show the real interface, over a demo desktop and a demo game.</sub>
+
+## What you need
+
+| | |
+|---|---|
+| **Mac** | Apple Silicon, macOS 13 or later |
+| **PC** | Windows 10 or 11 with a graphics card from about 2016 or later (Windows 11 for the camera) |
+| **Network** | Both on the same network, or a VPN to your home. A cable on the PC helps a lot. |
+
+## Security
+
+- Only a Mac you approved with a four-digit code can connect. Keyboard, mouse and sound are encrypted.
+- On your home network, Sunshine sends the picture unencrypted by default, to save time. To encrypt it too, set
+  `lan_encryption_mode = 2` in Sunshine's configuration. Away from home, your VPN encrypts everything.
+- The companion accepts the same approved Macs, over TLS, and refuses connections from the Internet.
+- **Do not open ports on your router.** Away from home, use a VPN such as WireGuard or Tailscale. The guide explains how.
+- The microphone and camera are off until you allow them, in the menu or when the notch asks.
+- Clipboard content that a password manager marks as secret is never sent to the other side.
+- No account and no usage data. Like Moonlight, the app asks Moonlight's public servers for the controller list, the
+  compatibility list, your public address, and a port test when a connection fails.
+
+The download is not signed with a paid Apple certificate, so macOS asks you to confirm the first launch.
+You can also [build it yourself](docs/build.md).
+
+## Credits and license
+
+Blackglass is an independent project, built on the work of the
+[Moonlight](https://github.com/moonlight-stream/moonlight-qt) and
+[Sunshine](https://github.com/LizardByte/Sunshine) teams, and is not affiliated with them.
+Please report Blackglass problems here, not to them. License: [GPL v3](LICENSE).

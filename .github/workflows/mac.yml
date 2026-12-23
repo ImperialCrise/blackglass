@@ -1,0 +1,147 @@
+name: Mac
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**', 'tools/**', 'pc/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 1
+
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        with:
+          cache: true
+          version: 6.11.3
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@073e34d7c2ab4ae6961ed7cca690b3abd5ba5a7e'
+
+      - name: Test the reconnection
+        timeout-minutes: 2
+        run: qmltestrunner -platform offscreen -import tools/reconnecttest/imports -input tools/reconnecttest/tst_reconnect.qml
+
+      - name: Build
+        run: bash scripts/build-mac.sh
+
+      - name: Test that settings of the former app are kept
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout old.key -out old.crt -days 9 -subj /CN=old 2>/dev/null
+          defaults write fr.imperial.Imperial certificate -data "$(xxd -p old.crt | tr -d '\n')"
+          defaults write fr.imperial.Imperial key -data "$(xxd -p old.key | tr -d '\n')"
+          defaults write fr.imperial.Imperial imperial.micro -bool true
+          defaults write fr.imperial.Imperial freeboxuid -string box
+          defaults write fr.imperial.Imperial language -int 2
+          old="$HOME/Library/Application Support/Imperial/Imperial"
+          mkdir -p "$old"; echo token > "$old/freebox"; chmod 600 "$old/freebox"
+          build/Blackglass.app/Contents/MacOS/Blackglass > build/app.log 2>&1 &
+          sleep 12
+          screencapture -x build/home-french.png || true
+          kill %1 || true
+          sleep 2
+          new=io.github.imperialcrise.blackglass.Blackglass
+          test "$(defaults read $new certificate)" = "$(defaults read fr.imperial.Imperial certificate)"
+          test "$(defaults read $new relay.micro)" = 1
+          test "$(defaults read $new freeboxapp)" = fr.imperial.moonlight
+          moved="$HOME/Library/Application Support/Blackglass/Blackglass/freebox"
+          test "$(cat "$moved")" = token
+          test "$(stat -f %Lp "$moved")" = 600
+          defaults delete $new language
+          cat build/app.log
+
+      - name: Take the screenshots of the guide
+        env:
+          QT_SCALE_FACTOR: 2
+          QT_QUICK_CONTROLS_STYLE: Material
+          QT_QUICK_CONTROLS_MATERIAL_THEME: Dark
+          QT_QUICK_CONTROLS_MATERIAL_VARIANT: Dense
+          QT_QUICK_CONTROLS_MATERIAL_PRIMARY: '#3F51B5'
+        run: |
+          mkdir -p build/screens
+          for view in on several off empty pairing add settings0 settings2 settings4 settings5; do
+            # macOS has no timeout command: a stuck view stops after 20 seconds
+            perl -e 'alarm 20; exec @ARGV' qml -I tools/preview/mocks tools/preview/Preview.qml -- $view build/screens/$view.png 2>&1 | grep -v 'Cannot open\|BusyIndicator' || true
+            test -s build/screens/$view.png
+          done
+          BLACKGLASS_MENU_DEMO=1 BLACKGLASS_MENU_PICTURES=build/screens build/Blackglass.app/Contents/MacOS/Blackglass
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Blackglass-mac
+          path: build/Blackglass.zip
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Test the video display
+        run: |
+          BLACKGLASS_VIDEO_DEMO=1 build/Blackglass.app/Contents/MacOS/Blackglass > build/video.log 2>&1 &
+          sleep 5
+          screencapture -x build/video.png || true
+          code=0; wait %1 || code=$?
+          cat build/video.log
+          grep -h 'Display link' /tmp/Moonlight-*.log || true
+          exit $code
+
+      - name: Test the notch menu
+        if: always()
+        run: |
+          BLACKGLASS_MENU_DEMO=auto build/Blackglass.app/Contents/MacOS/Blackglass > build/menu.log 2>&1 &
+          sleep 4.5
+          screencapture -x -C build/notch-island.png || true
+          sleep 4
+          screencapture -x -C build/notch-menu-1.png || true
+          sleep 4
+          screencapture -x -C build/notch-menu-2.png || true
+          code=0; wait %1 || code=$?
+          grep -h 'Menu\|Action\|Answer' "$(ls -t /tmp/Moonlight-*.log | head -1)" || true
+          exit $code
+
+      - name: Test the cursor after a trip through a window
+        if: always()
+        timeout-minutes: 2
+        run: |
+          code=0; BLACKGLASS_MENU_DEMO=cursor build/Blackglass.app/Contents/MacOS/Blackglass || code=$?
+          grep -h 'Full screen\|limit' "$(ls -t /tmp/Moonlight-*.log | head -1)" || true
+          exit $code
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: preview
+          path: |
+            build/*.png
+            build/*.log
+            build/screens
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: Blackglass-mac
+      - run: |
+          sha256sum Blackglass.zip > Blackglass.zip.sha256
+          gh release create "$TAG" Blackglass.zip Blackglass.zip.sha256 --repo "$GITHUB_REPOSITORY" --prerelease --title "Blackglass $TAG" \
+            --notes "Apple Silicon, macOS 13 or later. [How to install](https://github.com/$GITHUB_REPOSITORY/blob/master/docs/install.md)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}

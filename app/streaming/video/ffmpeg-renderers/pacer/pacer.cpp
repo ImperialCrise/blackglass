@@ -390,6 +390,14 @@ void Pacer::renderFrame(AVFrame* frame)
     m_VideoStats->totalRenderTimeUs += (afterRender - beforeRender);
     m_VideoStats->renderedFrames++;
 
+    // Frames counted here as rendered that the renderer finally didn't show
+    uint32_t replacedFrames;
+    uint64_t heldTimeUs;
+    m_VsyncRenderer->takeHeldFrameStats(replacedFrames, heldTimeUs);
+    m_VideoStats->renderedFrames -= SDL_min(replacedFrames, m_VideoStats->renderedFrames);
+    m_VideoStats->pacerDroppedFrames += replacedFrames;
+    m_VideoStats->totalPacerTimeUs += heldTimeUs;
+
     // Wait until after next frame to free this one to ensure the GPU
     // doesn't stall or read garbage if the backing buffer gets returned
     // to the pool and the decoder tries to write a new frame into it

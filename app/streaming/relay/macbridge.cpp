@@ -1,0 +1,419 @@
+#include "macbridge.h"
+#include "settings/phrases.h"
+
+#include "SDL_compat.h"
+#include "streaming/input/input.h"
+
+#include <QSettings>
+
+#include <utility>
+
+static const char MIC_SETTING[] = "relay/micro";
+static const char CAMERA_SETTING[] = "relay/camera";
+static const char SCREENSHOT_SETTING[] = "relay/captures";
+
+// An application often opens the mic for an instant, just to test it
+static const int NEED_DELAY_MS = 600;
+static const int QUESTION_MS = 20000;
+// Between two calls, the question can be asked again
+static const int NEED_FORGET_MS = 60000;
+
+// Mic and camera stay off until they are requested
+static bool setting(const char* name, bool initial)
+{
+    return QSettings().value(name, initial).toBool();
+}
+
+static void wakeMainLoop()
+{
+    SDL_Event event = {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_MAC_BRIDGE;
+    SDL_PushEvent(&event);
+}
+
+MacBridge::MacBridge(const QString& host, const RelayLink::Identity& identity, SdlInputHandler* input, const Options& options)
+    : m_Input(input),
+      m_MicAllowed(setting(MIC_SETTING, false)),
+      m_CameraAllowed(setting(CAMERA_SETTING, false)),
+      m_Options(options)
+{
+    m_ClipWorker.setMaxThreadCount(1); // in copy order
+    MacMedia::Events media;
+    media.sound = [this](const QByteArray& samples) { m_Link->sendSound(samples); };
+    media.video = [this](const QByteArray& image, bool keyframe) { m_Link->sendVideo(image, keyframe); };
+    media.micChanged = [this] {
+        m_Link->post([this] {
+            m_Media->stopMic();
+            m_MicLive = false;
+            reapply();
+        });
+    };
+
+    RelayLink::Events link;
+    link.connection = [this](bool connected) {
+        m_Connected = connected;
+        if (!connected) {
+            m_Cursor = -1;
+            m_MakeRoom = false;
+        }
+        wakeMainLoop();
+    };
+    link.wanted = [this](bool mic, bool camera) {
+        apply(mic, camera);
+        if (m_MicNeed.wanted.exchange(mic) != mic || m_CameraNeed.wanted.exchange(camera) != camera) {
+            wakeMainLoop();
+        }
+    };
+    link.micApp = [this](const QString& name) {
+        QMutexLocker locker(&m_MicAppLock);
+        m_MicApp = name.left(24);
+    };
+    link.keyframe = [this] { m_Media->requestKeyframe(); };
+    link.cursor = [this](int cursor) {
+        m_Cursor = cursor;
+        wakeMainLoop();
+    };
+    link.usbMouse = [this](bool plugged) {
+        m_UsbMouse = plugged;
+        wakeMainLoop();
+    };
+    link.game = [this](bool playing) {
+        if (m_Playing.exchange(playing) != playing) {
+            wakeMainLoop();
+        }
+    };
+    link.makeRoom = [this](bool wanted) {
+        if (m_MakeRoom.exchange(wanted) != wanted) {
+            wakeMainLoop();
+        }
+    };
+    link.clip = [this](int kind, const QByteArray& content) {
+        {
+            QMutexLocker locker(&m_ClipLock);
+            m_ClipFromPc = kind == RelayLink::ClipPicture ? MacMedia::Copied {{}, content} : MacMedia::Copied {content, {}};
+            m_ClipArrived = true;
+        }
+        wakeMainLoop();
+    };
+    link.file = [this](const QString& name, bool screenshot, bool sent) {
+        notice(!sent ? phrase("%1 did not reach the PC").arg(name)
+                     : screenshot ? phrase("Screenshot ready to paste in Windows")
+                                  : phrase("%1 is on the PC desktop").arg(name));
+    };
+
+    m_Link = std::make_unique<RelayLink>(host, RelayLink::PORT, identity, link);
+    m_Media = std::make_unique<MacMedia>(media);
+    m_Link->setUsbMouseWanted(options.usbMouse);
+    m_Link->setClipboardShared(options.clipboard);
+    m_Link->start();
+    if (setting(SCREENSHOT_SETTING, true)) {
+        setScreenshots(true);
+    }
+}
+
+MacBridge::~MacBridge()
+{
+    m_Screenshots.reset();
+    m_ClipWorker.waitForDone();
+    // The link first: only it can turn the mic or camera back on
+    m_Link->stop();
+    m_Media.reset();
+    m_Link.reset();
+    m_Input->setLocalCursor(-1);
+    m_Input->setUsbMouse(nullptr);
+}
+
+// The mode changes when a game comes or goes. In between, the choice made in the menu is kept.
+void MacBridge::followGame()
+{
+    const bool playing = m_Playing && m_Options.autoGame;
+    if (playing == m_PlayingSeen) {
+        return;
+    }
+    m_PlayingSeen = playing;
+    if (playing) {
+        m_SwitchedToGame = m_Input->isAbsoluteMouseMode();
+        if (m_SwitchedToGame) {
+            m_Input->setAbsoluteMouseMode(false);
+        }
+    }
+    else if (std::exchange(m_SwitchedToGame, false) && !m_Input->isAbsoluteMouseMode()) {
+        m_Input->setAbsoluteMouseMode(true);
+    }
+}
+
+void MacBridge::shareClipboard()
+{
+    if (!m_Options.clipboard) {
+        return;
+    }
+    {
+        QMutexLocker locker(&m_ClipLock);
+        if (std::exchange(m_ClipArrived, false)) {
+            m_ClipNumber = MacMedia::writeClipboard(std::exchange(m_ClipFromPc, {}));
+            return;
+        }
+    }
+    // A copy happens in another application: only checked once back here
+    if (!m_Connected || SDL_GetKeyboardFocus() == nullptr || (m_ClipChecked.isValid() && m_ClipChecked.elapsed() < 200)) {
+        return;
+    }
+    m_ClipChecked.start();
+    const qint64 number = MacMedia::clipboardNumber();
+    if (number == m_ClipNumber) {
+        return;
+    }
+    m_ClipNumber = number;
+    MacMedia::Copied copied = MacMedia::readClipboard();
+    if (!copied.text.isEmpty()) {
+        m_Link->sendClip(RelayLink::ClipText, copied.text);
+    }
+    else if (!copied.picture.isEmpty()) {
+        m_ClipWorker.start([this, picture = copied.picture] {
+            const QByteArray png = MacMedia::toPng(picture);
+            if (!png.isEmpty()) {
+                m_Link->sendClip(RelayLink::ClipPicture, png);
+            }
+        });
+    }
+}
+
+void MacBridge::tick()
+{
+    followGame();
+    shareClipboard();
+    applyAnswer(MacMedia::Device::Mic);
+    applyAnswer(MacMedia::Device::Camera);
+    watchNeed(MacMedia::Device::Mic);
+    watchNeed(MacMedia::Device::Camera);
+    updateQuestion();
+
+    // In game mode the mouse has no position: the cursor stays in the video
+    bool onMac = m_Connected && m_Input->isAbsoluteMouseMode();
+    if (onMac != m_CursorOnMac) {
+        m_CursorOnMac = onMac;
+        m_Cursor = -1;
+        m_Link->setCursorOnMac(onMac);
+    }
+    m_Input->setLocalCursor(onMac ? m_Cursor.load() : -1);
+
+    // In game mode the mouse goes through the PC's USB mouse. Without it, through Sunshine as before.
+    bool usbMouse = m_UsbMouse && !m_Input->isAbsoluteMouseMode();
+    if (usbMouse != m_UsbMouseUsed) {
+        m_UsbMouseUsed = usbMouse;
+        if (usbMouse) {
+            m_Input->setUsbMouse([this](quint8 buttons, int x, int y, int wheel, int pan) { m_Link->sendMouse(buttons, x, y, wheel, pan); });
+            if (!std::exchange(m_UsbMouseTold, true)) {
+                notice(phrase("USB mouse plugged into the PC"));
+            }
+        }
+        else {
+            m_Input->setUsbMouse(nullptr);
+        }
+    }
+}
+
+QString MacBridge::takeNotice()
+{
+    QMutexLocker locker(&m_NoticeLock);
+    return m_Notices.isEmpty() ? QString() : m_Notices.takeFirst();
+}
+
+void MacBridge::notice(const QString& text)
+{
+    {
+        QMutexLocker locker(&m_NoticeLock);
+        m_Notices = {text};
+    }
+    wakeMainLoop();
+}
+
+// Only turns on what a Windows app is really using, and if allowed here
+void MacBridge::apply(bool micWanted, bool cameraWanted)
+{
+    m_MicWanted = micWanted;
+    m_CameraWanted = cameraWanted;
+
+    if (micWanted && m_MicAllowed) {
+        m_MicLive = m_Media->startMic();
+    }
+    else if (m_MicLive.exchange(false)) {
+        m_Media->stopMic();
+    }
+
+    if (cameraWanted && m_CameraAllowed && MacMedia::access(MacMedia::Device::Camera) == MacMedia::Access::Granted) {
+        if (!m_CameraLive.exchange(true)) {
+            m_Media->startCamera();
+        }
+    }
+    else if (m_CameraLive.exchange(false)) {
+        m_Media->stopCamera();
+    }
+}
+
+void MacBridge::reapply()
+{
+    apply(m_MicWanted, m_CameraWanted);
+}
+
+void MacBridge::askAccess(MacMedia::Device device)
+{
+    switch (MacMedia::access(device)) {
+    case MacMedia::Access::Unknown:
+        MacMedia::requestAccess(device, [answers = m_Answers, device](bool granted) {
+            answers->of(device) = granted ? Answer::Granted : Answer::Refused;
+            wakeMainLoop();
+        });
+        break;
+    case MacMedia::Access::Denied:
+        notice(device == MacMedia::Device::Mic ? phrase("Mic blocked: Settings > Privacy")
+                                               : phrase("Camera blocked: Settings > Privacy"));
+        break;
+    case MacMedia::Access::Granted:
+        break;
+    }
+}
+
+// Asks at the moment a PC application really needs it, neither before nor for nothing
+void MacBridge::watchNeed(MacMedia::Device device)
+{
+    Need& need = this->need(device);
+    if (!need.wanted || !m_Connected) {
+        need.open = false;
+        need.since.invalidate();
+        if (!need.gone.isValid()) {
+            need.gone.start();
+        }
+        else if (need.gone.elapsed() > NEED_FORGET_MS) {
+            need.declined = need.accessAsked = false;
+        }
+        return;
+    }
+    need.gone.invalidate();
+    if (!need.since.isValid()) {
+        need.since.start();
+    }
+    if (need.since.elapsed() < NEED_DELAY_MS) {
+        return;
+    }
+    if (device == MacMedia::Device::Mic ? m_MicAllowed : m_CameraAllowed) {
+        // Already allowed here: only macOS may still have to ask
+        need.open = false;
+        if (!std::exchange(need.accessAsked, true)) {
+            askAccess(device);
+        }
+        return;
+    }
+    if (!need.open && !need.declined) {
+        need.open = true;
+        need.opened.start();
+    }
+    else if (need.open && need.opened.elapsed() > QUESTION_MS) {
+        need.open = false;
+        need.declined = true;
+    }
+}
+
+void MacBridge::updateQuestion()
+{
+    Question question;
+    question.mic = m_MicNeed.open;
+    question.camera = m_CameraNeed.open;
+    if (question.mic || question.camera) {
+        QString app;
+        if (question.mic) {
+            QMutexLocker locker(&m_MicAppLock);
+            app = m_MicApp;
+        }
+        const QString text = question.mic && question.camera ? phrase("%1 wants your mic and camera")
+                                             : question.mic ? phrase("%1 wants your mic")
+                                                            : phrase("%1 wants your camera");
+        question.text = text.arg(app.isEmpty() ? phrase("The PC") : app);
+    }
+    m_Question = question;
+}
+
+void MacBridge::answer(bool allowed)
+{
+    const bool mic = m_MicNeed.open, camera = m_CameraNeed.open;
+    for (Need* need : {&m_MicNeed, &m_CameraNeed}) {
+        need->declined = need->declined || need->open;
+        need->open = false;
+    }
+    if (allowed) {
+        if (mic) setMic(true);
+        if (camera) setCamera(true);
+    }
+    updateQuestion();
+}
+
+// The permission has just been answered: start right away, without turning the switch off and on again
+void MacBridge::applyAnswer(MacMedia::Device device)
+{
+    const bool mic = device == MacMedia::Device::Mic;
+    switch (m_Answers->of(device).exchange(Answer::None)) {
+    case Answer::None:
+        break;
+    case Answer::Granted:
+        notice(mic ? phrase("Mic ready") : phrase("Camera ready"));
+        m_Link->post([this] { reapply(); });
+        break;
+    case Answer::Refused:
+        mic ? setMic(false) : setCamera(false);
+        notice(mic ? phrase("Mic blocked: Settings > Privacy") : phrase("Camera blocked: Settings > Privacy"));
+        break;
+    }
+}
+
+void MacBridge::setMic(bool allowed)
+{
+    QSettings().setValue(MIC_SETTING, allowed);
+    m_MicAllowed = allowed;
+    m_MicNeed.declined = true; // just chosen by hand: no question about it
+    m_MicNeed.accessAsked = true;
+    if (allowed) {
+        askAccess(MacMedia::Device::Mic);
+    }
+    m_Link->post([this] { reapply(); });
+}
+
+void MacBridge::setCamera(bool allowed)
+{
+    QSettings().setValue(CAMERA_SETTING, allowed);
+    m_CameraAllowed = allowed;
+    m_CameraNeed.declined = true;
+    m_CameraNeed.accessAsked = true;
+    if (allowed) {
+        askAccess(MacMedia::Device::Camera);
+    }
+    m_Link->post([this] { reapply(); });
+}
+
+void MacBridge::setScreenshots(bool wanted)
+{
+    if (wanted != sendsScreenshots()) {
+        QSettings().setValue(SCREENSHOT_SETTING, wanted);
+    }
+    m_Input->setMacScreenshotKeys(wanted);
+    if (!wanted) {
+        m_Screenshots.reset();
+    }
+    else if (m_Screenshots == nullptr) {
+        m_Screenshots = std::make_unique<ScreenshotWatcher>(MacMedia::screenshotFolder(), MacMedia::isScreenshot, [this](const QString& path) {
+            if (m_Connected) {
+                m_Link->sendFile(path, path.endsWith(".png", Qt::CaseInsensitive));
+            }
+        });
+    }
+}
+
+void MacBridge::sendFile(const QString& path)
+{
+    if (m_Connected) {
+        m_Link->sendFile(path, false);
+    }
+    else {
+        notice(phrase("The PC cannot receive files yet"));
+    }
+}

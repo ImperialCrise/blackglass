@@ -4,8 +4,10 @@
 <dict>
 	<key>GCSupportsGameMode</key>
 	<true/>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>Moonlight</string>
+	<string>Blackglass</string>
 	<key>LSSupportsGameMode</key>
 	<true/>
 	<key>NSApplicationUpdateCycleEnabled</key>
@@ -13,9 +15,9 @@
 	<key>CFBundleGetInfoString</key>
 	<string>Stream games and other applications from another PC</string>
 	<key>CFBundleIconFile</key>
-	<string>moonlight</string>
+	<string>blackglass</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.moonlight-stream.Moonlight</string>
+	<string>io.github.imperialcrise.blackglass</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>CFBundlePackageType</key>
@@ -43,7 +45,13 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Moonlight uses the local network to connect to your gaming PC for streaming.</string>
+	<string>Blackglass uses the local network to find, wake and show your PC.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Blackglass sends your microphone to the PC when a Windows app is listening and you turned it on in the menu.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Blackglass sends your camera to the PC when a Windows app is watching and you turned it on in the menu.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Blackglass notices your screenshots on the desktop to send them to the PC. You can turn this off in the menu.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_nvstream._tcp</string>
@@ -53,7 +61,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>VERSION</string>
 	<key>CFBundleDisplayName</key>
-	<string>Moonlight</string>
+	<string>Blackglass</string>
     <key>LSApplicationCategoryType</key>
 	<string>public.app-category.games</string>
 </dict>

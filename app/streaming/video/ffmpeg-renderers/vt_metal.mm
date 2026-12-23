@@ -17,12 +17,20 @@
 #import <dispatch/dispatch.h>
 #import <Metal/Metal.h>
 #import <MetalKit/MetalKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 extern "C" {
     #include <libavutil/pixdesc.h>
 }
 
 #include <QtGlobal>
+
+#include <algorithm>
+#include <atomic>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include <pthread.h>
 
 struct CscParams
 {
@@ -47,6 +55,11 @@ struct Vertex
 
 #define MAX_VIDEO_PLANES 3
 
+// Two frames often land within one refresh and none in the next, so one extra frame may wait
+// its turn. If it's still there after this many refreshes, it's only adding latency.
+#define MAX_HELD_FRAMES 2
+#define BACKLOG_WINDOW 30
+
 class VTMetalRenderer;
 
 @interface DisplayLinkDelegate : NSObject <CAMetalDisplayLinkDelegate>
@@ -66,7 +79,11 @@ public:
           m_MetalLayer(nullptr),
           m_MetalDisplayLink(nullptr),
           m_DisplayLinkDelegate(nullptr),
-          m_LatestUnrenderedFrame(nullptr),
+          m_DisplayLinkStopping(false),
+          m_LeastBacklog(MAX_HELD_FRAMES),
+          m_BacklogRefreshes(0),
+          m_ReplacedFrames(0),
+          m_HeldTimeUs(0),
           m_FrameLock(SDL_CreateMutex()),
           m_FrameReady(SDL_CreateCond()),
           m_TextureCache(nullptr),
@@ -97,7 +114,6 @@ public:
     { @autoreleasepool {
         // Stop the display link and free associated state
         stopDisplayLink();
-        av_frame_free(&m_LatestUnrenderedFrame);
         SDL_DestroyCond(m_FrameReady);
         SDL_DestroyMutex(m_FrameLock);
 
@@ -201,6 +217,9 @@ public:
             return true;
         }
 
+        // The display link thread draws with the vertex buffer we're about to replace
+        std::lock_guard<std::mutex> drawLock(m_DrawLock);
+
         // Determine the correct scaled size for the video region
         SDL_Rect src, dst;
         src.x = src.y = 0;
@@ -291,32 +310,47 @@ public:
         }
 
         int colorspace = getFrameColorspace(frame);
-        CGColorSpaceRef newColorSpace;
+        CFStringRef colorSpaceName;
+        MTLPixelFormat pixelFormat;
         ParamBuffer paramBuffer;
 
-        // Stop the display link before changing the Metal layer
-        stopDisplayLink();
+        // Keep the display link thread out while we change the Metal layer. The link itself stays:
+        // a second one on the same layer goes silent after a couple of callbacks.
+        std::lock_guard<std::mutex> drawLock(m_DrawLock);
+        m_LayerGeneration++;
 
         switch (colorspace) {
         case COLORSPACE_REC_709:
-            m_MetalLayer.colorspace = newColorSpace = CGColorSpaceCreateWithName(kCGColorSpaceITUR_709);
-            m_MetalLayer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            colorSpaceName = kCGColorSpaceITUR_709;
+            pixelFormat = MTLPixelFormatBGRA8Unorm;
             break;
         case COLORSPACE_REC_2020:
-            m_MetalLayer.pixelFormat = MTLPixelFormatBGR10A2Unorm;
+            pixelFormat = MTLPixelFormatBGR10A2Unorm;
             if (frame->color_trc == AVCOL_TRC_SMPTE2084) {
                 // https://developer.apple.com/documentation/metal/hdr_content/using_color_spaces_to_display_hdr_content
-                m_MetalLayer.colorspace = newColorSpace = CGColorSpaceCreateWithName(kCGColorSpaceITUR_2100_PQ);
+                colorSpaceName = kCGColorSpaceITUR_2100_PQ;
             }
             else {
-                m_MetalLayer.colorspace = newColorSpace = CGColorSpaceCreateWithName(kCGColorSpaceITUR_2020);
+                colorSpaceName = kCGColorSpaceITUR_2020;
             }
             break;
         default:
         case COLORSPACE_REC_601:
-            m_MetalLayer.colorspace = newColorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-            m_MetalLayer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            colorSpaceName = kCGColorSpaceSRGB;
+            pixelFormat = MTLPixelFormatBGRA8Unorm;
             break;
+        }
+
+        // This thread has no run loop to commit an implicit transaction, and the display link can
+        // go silent while layer changes are pending. Commit them now, and only the real ones.
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        CGColorSpaceRef newColorSpace = CGColorSpaceCreateWithName(colorSpaceName);
+        if (m_MetalLayer.colorspace == nullptr || !CFEqual(m_MetalLayer.colorspace, newColorSpace)) {
+            m_MetalLayer.colorspace = newColorSpace;
+        }
+        if (m_MetalLayer.pixelFormat != pixelFormat) {
+            m_MetalLayer.pixelFormat = pixelFormat;
         }
 
         std::array<float, 9> cscMatrix;
@@ -340,9 +374,11 @@ public:
                                                                        contentInfo:(__bridge NSData*)m_ContentLightLevelInfo
                                                                 opticalOutputScale:203.0];
         }
-        else {
+        else if (m_MetalLayer.EDRMetadata != nullptr) {
             m_MetalLayer.EDRMetadata = nullptr;
         }
+        [CATransaction commit];
+        [CATransaction flush];
 
         paramBuffer.bitnessScaleFactor = getBitnessScaleFactor(frame);
 
@@ -697,14 +733,15 @@ public:
             AVFrame* newFrame = av_frame_alloc();
             av_frame_move_ref(newFrame, frame);
 
-            // Replace any existing unrendered frame with this new one
-            // and signal the CAMetalDisplayLink callback
+            // Hold this frame for the CAMetalDisplayLink callback, dropping the oldest if it's late
             AVFrame* oldFrame = nullptr;
             SDL_LockMutex(m_FrameLock);
-            if (m_LatestUnrenderedFrame != nullptr) {
-                oldFrame = m_LatestUnrenderedFrame;
+            if (m_HeldFrames.size() == MAX_HELD_FRAMES) {
+                oldFrame = m_HeldFrames.front().frame;
+                m_HeldFrames.pop_front();
+                m_ReplacedFrames++;
             }
-            m_LatestUnrenderedFrame = newFrame;
+            m_HeldFrames.push_back({newFrame, LiGetMicroseconds(), m_LayerGeneration});
             SDL_UnlockMutex(m_FrameLock);
             SDL_CondSignal(m_FrameReady);
 
@@ -924,7 +961,34 @@ public:
             m_MetalDisplayLink.preferredFrameLatency = 1.0f;
             m_MetalDisplayLink.preferredFrameRateRange = m_FrameRateRange;
             m_MetalDisplayLink.delegate = m_DisplayLinkDelegate;
-            [m_MetalDisplayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+
+            // Blackglass: the main thread also handles input and paints the notch menu,
+            // so frames are presented from a thread of their own.
+            m_DisplayLinkStopping = false;
+            m_LinkStats = {};
+            m_LinkStats.startUs = LiGetMicroseconds();
+            m_DisplayLinkThread = std::thread([this] { runDisplayLink(); });
+        }
+    }
+
+    void runDisplayLink()
+    {
+        if (@available(macOS 14, *)) {
+            pthread_setname_np("Blackglass display link");
+            pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+
+            @autoreleasepool {
+                [m_MetalDisplayLink addToRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode];
+            }
+            while (!m_DisplayLinkStopping) { @autoreleasepool {
+                if (![[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                              beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]]) {
+                    SDL_Delay(5);
+                }
+            }}
+            @autoreleasepool {
+                [m_MetalDisplayLink invalidate];
+            }
         }
     }
 
@@ -935,7 +999,24 @@ public:
                 return;
             }
 
-            [m_MetalDisplayLink invalidate];
+            // No callback can be running once the thread is gone
+            m_DisplayLinkStopping = true;
+            m_DisplayLinkThread.join();
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Display link: %u callbacks in %.1f s, first after %.0f ms, longest gap %.0f ms, %u too late, %u without drawable, longest draw %.0f ms",
+                        m_LinkStats.callbacks,
+                        (LiGetMicroseconds() - m_LinkStats.startUs) / 1000000.0,
+                        m_LinkStats.firstUs / 1000.0,
+                        m_LinkStats.longestGapUs / 1000.0,
+                        m_LinkStats.late,
+                        m_LinkStats.noDrawable,
+                        m_LinkStats.longestDrawUs / 1000.0);
+
+            for (HeldFrame& held : m_HeldFrames) {
+                av_frame_free(&held.frame);
+            }
+            m_HeldFrames.clear();
+
             m_MetalDisplayLink.delegate = nullptr;
             [m_MetalDisplayLink release];
             m_MetalDisplayLink = nullptr;
@@ -1025,28 +1106,81 @@ public:
     void renderLatestFrameOnDrawable(id<CAMetalDrawable> drawable, CFTimeInterval targetTimestamp)
     {
         AVFrame* frame = nullptr;
+        AVFrame* staleFrame = nullptr;
+        uint32_t generation = 0;
+
+        const uint64_t now = LiGetMicroseconds();
+        if (m_LinkStats.callbacks++ == 0) {
+            m_LinkStats.firstUs = now - m_LinkStats.startUs;
+        }
+        else {
+            m_LinkStats.longestGapUs = std::max(m_LinkStats.longestGapUs, now - m_LinkStats.lastUs);
+        }
+        m_LinkStats.lastUs = now;
+        if (drawable == nil) {
+            m_LinkStats.noDrawable++;
+            return;
+        }
 
         // Determine how long we can wait depending on how long our CAMetalDisplayLink
         // says we have until the next frame needs to be rendered. We will wait up to
         // half the per-frame interval for a new frame to become available.
         int waitTimeMs = ((targetTimestamp - CACurrentMediaTime()) * 1000) / 2;
         if (waitTimeMs < 0) {
+            m_LinkStats.late++;
             return;
         }
 
         // Wait for a new frame to be ready
         SDL_LockMutex(m_FrameLock);
-        if (m_LatestUnrenderedFrame != nullptr || SDL_CondWaitTimeout(m_FrameReady, m_FrameLock, waitTimeMs) == 0) {
-            frame = m_LatestUnrenderedFrame;
-            m_LatestUnrenderedFrame = nullptr;
+        if (m_HeldFrames.empty()) {
+            SDL_CondWaitTimeout(m_FrameReady, m_FrameLock, waitTimeMs);
+        }
+
+        m_LeastBacklog = std::min(m_LeastBacklog, m_HeldFrames.empty() ? 0 : m_HeldFrames.size() - 1);
+        if (++m_BacklogRefreshes >= BACKLOG_WINDOW) {
+            if (m_LeastBacklog > 0) {
+                staleFrame = m_HeldFrames.front().frame;
+                m_HeldFrames.pop_front();
+                m_ReplacedFrames++;
+            }
+            m_LeastBacklog = MAX_HELD_FRAMES;
+            m_BacklogRefreshes = 0;
+        }
+
+        if (!m_HeldFrames.empty()) {
+            frame = m_HeldFrames.front().frame;
+            generation = m_HeldFrames.front().layerGeneration;
+            m_HeldTimeUs += LiGetMicroseconds() - m_HeldFrames.front().timeUs;
+            m_HeldFrames.pop_front();
         }
         SDL_UnlockMutex(m_FrameLock);
 
+        av_frame_free(&staleFrame);
+
         // Render a frame if we got one in time
         if (frame != nullptr) {
-            renderFrameIntoDrawable(frame, drawable);
+            const uint64_t before = LiGetMicroseconds();
+            {
+                std::lock_guard<std::mutex> drawLock(m_DrawLock);
+                // Skip what was prepared for the layer's previous format
+                if (generation == m_LayerGeneration && drawable.texture.pixelFormat == m_MetalLayer.pixelFormat) {
+                    renderFrameIntoDrawable(frame, drawable);
+                }
+            }
+            m_LinkStats.longestDrawUs = std::max(m_LinkStats.longestDrawUs, LiGetMicroseconds() - before);
             av_frame_free(&frame);
         }
+    }
+
+    void takeHeldFrameStats(uint32_t& replacedFrames, uint64_t& heldTimeUs) override
+    {
+        SDL_LockMutex(m_FrameLock);
+        replacedFrames = m_ReplacedFrames;
+        heldTimeUs = m_HeldTimeUs;
+        m_ReplacedFrames = 0;
+        m_HeldTimeUs = 0;
+        SDL_UnlockMutex(m_FrameLock);
     }
 
 private:
@@ -1057,7 +1191,27 @@ private:
     CAMetalDisplayLink* m_MetalDisplayLink API_AVAILABLE(macos(14.0));
     DisplayLinkDelegate* m_DisplayLinkDelegate;
     CAFrameRateRange m_FrameRateRange;
-    AVFrame* m_LatestUnrenderedFrame;
+    std::thread m_DisplayLinkThread;
+    std::atomic<bool> m_DisplayLinkStopping;
+    std::mutex m_DrawLock;
+    uint32_t m_LayerGeneration = 0;
+
+    // Only touched by the display link thread while it's running
+    struct {
+        uint64_t startUs, firstUs, lastUs, longestGapUs, longestDrawUs;
+        uint32_t callbacks, late, noDrawable;
+    } m_LinkStats = {};
+
+    struct HeldFrame {
+        AVFrame* frame;
+        uint64_t timeUs;
+        uint32_t layerGeneration;
+    };
+    std::deque<HeldFrame> m_HeldFrames;
+    size_t m_LeastBacklog;
+    int m_BacklogRefreshes;
+    uint32_t m_ReplacedFrames;
+    uint64_t m_HeldTimeUs;
     SDL_mutex* m_FrameLock;
     SDL_cond* m_FrameReady;
     CVMetalTextureCacheRef m_TextureCache;

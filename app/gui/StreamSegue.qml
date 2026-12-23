@@ -1,7 +1,8 @@
-import QtQuick 2.0
-import QtQuick.Controls 2.2
-import QtQuick.Window 2.2
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Window
 
+import Reconnector 1.0
 import SdlGamepadKeyNavigation 1.0
 import Session 1.0
 import SystemProperties 1.0
@@ -9,13 +10,47 @@ import SystemProperties 1.0
 Item {
     property Session session
     property string appName
-    property string stageText : isResume ? qsTr("Resuming %1...").arg(appName) :
-                                           qsTr("Starting %1...").arg(appName)
+    property string stageText : isResume ? qsTr("Resuming %1").arg(appName) :
+                                           qsTr("Opening %1").arg(appName)
     property bool isResume : false
     property bool quitAfter : false
 
+    // The network dropped: wait for the PC, then reopen the same session
+    property bool reconnecting : false
+    property bool cancelled : false
+    property bool connecting : false
+
+    // True while our functions listen to `session`
+    property bool attached : false
+
+    function attachSession()
+    {
+        session.stageStarting.connect(stageStarting)
+        session.stageFailed.connect(stageFailed)
+        session.connectionStarted.connect(connectionStarted)
+        session.displayLaunchError.connect(displayLaunchError)
+        session.quitStarting.connect(quitStarting)
+        session.sessionFinished.connect(sessionFinished)
+        attached = true
+    }
+
+    function detachSession()
+    {
+        session.stageStarting.disconnect(stageStarting)
+        session.stageFailed.disconnect(stageFailed)
+        session.connectionStarted.disconnect(connectionStarted)
+        session.displayLaunchError.disconnect(displayLaunchError)
+        session.quitStarting.disconnect(quitStarting)
+        session.sessionFinished.disconnect(sessionFinished)
+        attached = false
+    }
+
     function stageStarting(stage)
     {
+        if (reconnecting) {
+            return
+        }
+
         // Update the spinner text
         stageText = qsTr("Starting %1...").arg(stage)
     }
@@ -32,6 +67,12 @@ Item {
 
     function connectionStarted()
     {
+        if (reconnecting) {
+            // Errors from failed attempts no longer count
+            streamSegueErrorDialog.text = ""
+            reconnecting = false
+        }
+
         // Hide the UI contents so the user doesn't
         // see them briefly when we pop off the StackView
         stageSpinner.visible = false
@@ -60,8 +101,54 @@ Item {
         window.visible = true
     }
 
+    function reconnect()
+    {
+        detachSession()
+        reconnecting = true
+        stageText = qsTr("Connection lost, bringing it back…")
+        hintText.text = qsTr("Your screen comes back by itself as soon as the network does.")
+        stageSpinner.visible = true
+        stageLabel.visible = true
+        hintText.visible = true
+        window.visible = true
+        SdlGamepadKeyNavigation.enable()
+        reconnector.start(session)
+
+        // It destroys itself: decide nothing else based on it
+        session = null
+    }
+
+    function cancelReconnection()
+    {
+        if (!reconnecting || cancelled) {
+            return
+        }
+        cancelled = true
+        reconnector.cancel()
+        if (connecting) {
+            // An attempt is in progress: it finishes, then sessionFinished() takes us out
+            stageText = qsTr("Going back…")
+            session.interrupt()
+        }
+        else {
+            sessionFinished(0)
+        }
+    }
+
     function sessionFinished(portTestResult)
     {
+        connecting = false
+
+        if (cancelled) {
+            streamSegueErrorDialog.text = ""
+        }
+        else if (session && session.connectionLost) {
+            reconnect()
+            return
+        }
+
+        reconnecting = false
+
         if (portTestResult !== 0 && portTestResult !== -1 && streamSegueErrorDialog.text) {
             streamSegueErrorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.")
         }
@@ -100,14 +187,8 @@ Item {
         // Re-enable GUI gamepad usage now
         SdlGamepadKeyNavigation.enable()
 
-        // Disconnect signals from the Session object
-        if (session) {
-            session.stageStarting.disconnect(stageStarting)
-            session.stageFailed.disconnect(stageFailed)
-            session.connectionStarted.disconnect(connectionStarted)
-            session.displayLaunchError.disconnect(displayLaunchError)
-            session.quitStarting.disconnect(quitStarting)
-            session.sessionFinished.disconnect(sessionFinished)
+        if (attached && session) {
+            detachSession()
         }
     }
 
@@ -115,13 +196,7 @@ Item {
         // Hide the toolbar before we start loading
         toolBar.visible = false
 
-        // Hook up our signals
-        session.stageStarting.connect(stageStarting)
-        session.stageFailed.connect(stageFailed)
-        session.connectionStarted.connect(connectionStarted)
-        session.displayLaunchError.connect(displayLaunchError)
-        session.quitStarting.connect(quitStarting)
-        session.sessionFinished.connect(sessionFinished)
+        attachSession()
 
         // Ensure the SystemProperties async thread is finished,
         // since it may currently be using the SDL video subsystem
@@ -134,14 +209,39 @@ Item {
     Timer {
         id: startSessionTimer
         onTriggered: {
+            if (cancelled) {
+                return
+            }
+
             // Garbage collect QML stuff before we start streaming,
             // since we'll probably be streaming for a while and we
             // won't be able to GC during the stream.
             gc()
 
             // Run the streaming session to completion
+            connecting = true
             session.start()
         }
+    }
+
+    Reconnector {
+        id: reconnector
+        onReady: function(next) {
+            session = next
+            attachSession()
+            streamLoader.active = false
+            streamLoader.active = true
+        }
+        onGaveUp: {
+            streamSegueErrorDialog.text = qsTr("The PC has not answered for 5 minutes. Check your connection, and your VPN if you are away from home.")
+            sessionFinished(0)
+        }
+    }
+
+    Shortcut {
+        enabled: reconnecting
+        sequences: [StandardKey.Cancel]
+        onActivated: cancelReconnection()
     }
 
     Loader {
@@ -150,12 +250,16 @@ Item {
         asynchronous: true
 
         onLoaded: {
+            if (cancelled) {
+                return
+            }
+
             // Set the hint text. We do this here rather than
             // in the hintText control itself to synchronize
             // with Session.exec() which requires no concurrent
             // gamepad usage.
-            hintText.text = qsTr("Tip:") + " " + qsTr("Press %1 to disconnect your session").arg(SdlGamepadKeyNavigation.getConnectedGamepads() > 0 ?
-                                                  qsTr("Start+Select+L1+R1") : qsTr("Ctrl+Alt+Shift+Q"))
+            hintText.text = SdlGamepadKeyNavigation.getConnectedGamepads() > 0 ?
+                        qsTr("To come back to the Mac: Start + Select + L1 + R1") : qsTr("To come back to the Mac: Ctrl + Option + Shift + Q")
 
             // Stop GUI gamepad usage now
             SdlGamepadKeyNavigation.disable()
@@ -201,33 +305,71 @@ Item {
         sourceComponent: Item {}
     }
 
-    Row {
-        anchors.centerIn: parent
-        spacing: 5
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.deep
+    }
 
-        BusyIndicator {
+    Column {
+        anchors.centerIn: parent
+        spacing: 22
+
+        // A sweeping line of light, like a screen turning on
+        Rectangle {
             id: stageSpinner
-            running: visible
             visible: false
+            width: 260
+            height: 3
+            radius: 1.5
+            color: Theme.line
+            clip: true
+            anchors.horizontalCenter: parent.horizontalCenter
+
+            Rectangle {
+                id: sweep
+                width: 90
+                height: parent.height
+                radius: 1.5
+                color: Theme.lit
+                NumberAnimation on x {
+                    running: stageSpinner.visible
+                    loops: Animation.Infinite
+                    from: -90
+                    to: 260
+                    duration: 1100
+                    easing.type: Easing.InOutQuad
+                }
+            }
         }
 
-        Label {
+        Text {
+            textFormat: Text.PlainText
             id: stageLabel
-            height: stageSpinner.height
+            anchors.horizontalCenter: parent.horizontalCenter
             text: stageText
-            font.pointSize: 20
-            verticalAlignment: Text.AlignVCenter
+            color: Theme.text
+            font.pixelSize: 24
+            font.weight: Font.DemiBold
+        }
 
-            wrapMode: Text.Wrap
+        // No forced focus: the user may have been typing when the connection dropped
+        PillButton {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: reconnecting
+            enabled: !cancelled
+            text: qsTr("Cancel")
+            onClicked: cancelReconnection()
         }
     }
 
-    Label {
+    Text {
+        textFormat: Text.PlainText
         id: hintText
+        color: Theme.muted
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 50
         anchors.horizontalCenter: parent.horizontalCenter
-        font.pointSize: 18
+        font.pixelSize: 15
         verticalAlignment: Text.AlignVCenter
 
         wrapMode: Text.Wrap

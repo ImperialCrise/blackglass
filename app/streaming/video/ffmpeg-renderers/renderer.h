@@ -209,6 +209,13 @@ public:
     // Called for threaded renderers to allow them to wait prior to us latching
     // the next frame for rendering (as opposed to waiting on buffer swap with
     // an older frame already queued for display).
+    // Renderers that keep the latest frame until the display is ready report here how many
+    // frames were replaced before being shown and how long the shown ones were held.
+    virtual void takeHeldFrameStats(uint32_t& replacedFrames, uint64_t& heldTimeUs) {
+        replacedFrames = 0;
+        heldTimeUs = 0;
+    }
+
     virtual void waitToRender() {
         // Don't wait by default
     }

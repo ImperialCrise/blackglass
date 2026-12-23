@@ -2,6 +2,8 @@
 #include "utils.h"
 
 #include <QSettings>
+#include "phrases.h"
+
 #include <QTranslator>
 #include <QCoreApplication>
 #include <QLocale>
@@ -26,6 +28,14 @@
 #define SER_VIDEOCFG "videocfg"
 #define SER_HDR "hdr"
 #define SER_YUV444 "yuv444"
+#define SER_MATCHDISPLAY "matchdisplay"
+#define SER_NOTCHISLAND "notchisland"
+#define SER_USBMOUSE "usbmouse"
+#define SER_SHAREDCLIPBOARD "sharedclipboard"
+#define SER_AUTOGAMEMODE "autogamemode"
+#define SER_MACSHORTCUTS "macshortcuts"
+#define SER_REMOTEWAKE "remotewake"
+#define SER_WAKELINK "wakelink"
 #define SER_VIDEODEC "videodec"
 #define SER_WINDOWMODE "windowmode"
 #define SER_MDNS "mdns"
@@ -122,20 +132,33 @@ void StreamingPreferences::reload()
     }
 #endif
 
-    width = settings.value(SER_WIDTH, 1920).toInt();
-    height = settings.value(SER_HEIGHT, 1080).toInt();
+    width = settings.value(SER_WIDTH, 2560).toInt();
+    height = settings.value(SER_HEIGHT, 1600).toInt();
     fps = settings.value(SER_FPS, 60).toInt();
-    enableYUV444 = settings.value(SER_YUV444, false).toBool();
-    bitrateKbps = settings.value(SER_BITRATE, getDefaultBitrate(width, height, fps, enableYUV444)).toInt();
+    matchDisplay = settings.value(SER_MATCHDISPLAY, true).toBool();
+    notchIsland = settings.value(SER_NOTCHISLAND, true).toBool();
+    usbMouse = settings.value(SER_USBMOUSE, false).toBool();
+    sharedClipboard = settings.value(SER_SHAREDCLIPBOARD, true).toBool();
+    autoGameMode = settings.value(SER_AUTOGAMEMODE, true).toBool();
+    // An already linked Freebox keeps being used
+    remoteWake = static_cast<RemoteWake>(settings.value(SER_REMOTEWAKE, settings.contains("freeboxuid") ? RW_FREEBOX : RW_NONE).toInt());
+    wakeLink = settings.value(SER_WAKELINK).toString();
+#ifdef Q_OS_DARWIN
+    macShortcuts = settings.value(SER_MACSHORTCUTS, true).toBool();
+#else
+    macShortcuts = settings.value(SER_MACSHORTCUTS, false).toBool();
+#endif
+    enableYUV444 = settings.value(SER_YUV444, true).toBool();
+    bitrateKbps = settings.value(SER_BITRATE, 60000).toInt();
     unlockBitrate = settings.value(SER_UNLOCK_BITRATE, false).toBool();
-    autoAdjustBitrate = settings.value(SER_AUTOADJUSTBITRATE, true).toBool();
+    autoAdjustBitrate = settings.value(SER_AUTOADJUSTBITRATE, false).toBool();
     enableVsync = settings.value(SER_VSYNC, true).toBool();
     gameOptimizations = settings.value(SER_GAMEOPTS, true).toBool();
     playAudioOnHost = settings.value(SER_HOSTAUDIO, false).toBool();
     multiController = settings.value(SER_MULTICONT, true).toBool();
     enableMdns = settings.value(SER_MDNS, true).toBool();
-    quitAppAfter = settings.value(SER_QUITAPPAFTER, false).toBool();
-    absoluteMouseMode = settings.value(SER_ABSMOUSEMODE, false).toBool();
+    quitAppAfter = settings.value(SER_QUITAPPAFTER, true).toBool();
+    absoluteMouseMode = settings.value(SER_ABSMOUSEMODE, true).toBool();
     absoluteTouchMode = settings.value(SER_ABSTOUCHMODE, true).toBool();
     framePacing = settings.value(SER_FRAMEPACING, false).toBool();
     connectionWarnings = settings.value(SER_CONNWARNINGS, true).toBool();
@@ -198,6 +221,7 @@ void StreamingPreferences::reload()
 bool StreamingPreferences::retranslate()
 {
     static QTranslator* translator = nullptr;
+    static PhraseBook* book = nullptr;
 
 #if QT_VERSION < QT_VERSION_CHECK(5, 10, 0)
     if (m_QmlEngine != nullptr) {
@@ -227,6 +251,16 @@ bool StreamingPreferences::retranslate()
     else {
         qInfo() << "No translation available for" << languageSuffix;
         delete newTranslator;
+    }
+
+    // Installed last, so consulted first
+    if (book != nullptr) {
+        QCoreApplication::removeTranslator(book);
+        delete book;
+    }
+    book = new PhraseBook();
+    if (book->open(languageSuffix)) {
+        QCoreApplication::installTranslator(book);
     }
 
     if (m_QmlEngine != nullptr) {
@@ -348,6 +382,14 @@ void StreamingPreferences::save()
     settings.setValue(SER_AUDIOCFG, static_cast<int>(audioConfig));
     settings.setValue(SER_HDR, enableHdr);
     settings.setValue(SER_YUV444, enableYUV444);
+    settings.setValue(SER_MATCHDISPLAY, matchDisplay);
+    settings.setValue(SER_NOTCHISLAND, notchIsland);
+    settings.setValue(SER_USBMOUSE, usbMouse);
+    settings.setValue(SER_SHAREDCLIPBOARD, sharedClipboard);
+    settings.setValue(SER_AUTOGAMEMODE, autoGameMode);
+    settings.setValue(SER_MACSHORTCUTS, macShortcuts);
+    settings.setValue(SER_REMOTEWAKE, static_cast<int>(remoteWake));
+    settings.setValue(SER_WAKELINK, wakeLink);
     settings.setValue(SER_VIDEOCFG, static_cast<int>(videoCodecConfig));
     settings.setValue(SER_VIDEODEC, static_cast<int>(videoDecoderSelection));
     settings.setValue(SER_RENDERER, static_cast<int>(rendererSelection));

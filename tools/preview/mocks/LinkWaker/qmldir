@@ -1,0 +1,2 @@
+module LinkWaker
+singleton LinkWaker 1.0 LinkWaker.qml

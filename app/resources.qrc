@@ -73,6 +73,11 @@
         <file>languages/qml_bg.ts</file>
         <file>languages/qml_bg.qm</file>
         <file>languages/qml_eo.ts</file>
+        <file>languages/blackglass_fr.json</file>
+        <file>languages/blackglass_es.json</file>
+        <file>languages/blackglass_de.json</file>
+        <file>languages/blackglass_it.json</file>
+        <file>languages/blackglass_pt_BR.json</file>
         <file>languages/qml_eo.qm</file>
         <file>languages/qml_ta.ts</file>
         <file>languages/qml_ta.qm</file>

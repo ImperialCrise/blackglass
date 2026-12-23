@@ -1,3 +1,4 @@
+import hashlib
 import os
 import sys
 import platform
@@ -8,6 +9,11 @@ import shutil
 ORGANIZATION = "moonlight-stream"
 PREBUILT_REPO = "moonlight-qt-deps"
 TAG = "v27"
+
+# Expected checksums: an archive modified on the server side is rejected
+SHA256 = {
+    "macos-universal.zip": "8bf8a0dc4601ccc6efc79d227a292c53b0d22394f2ecdf3a42754cef3b91f459",
+}
 
 def get_platform_config():
     system = platform.system()
@@ -39,6 +45,14 @@ def download_and_extract():
     except Exception as e:
         print(f"Download failed: {e}")
         sys.exit(1)
+
+    if asset_name in SHA256:
+        with open(archive_path, "rb") as archive:
+            digest = hashlib.sha256(archive.read()).hexdigest()
+        if digest != SHA256[asset_name]:
+            os.remove(archive_path)
+            print(f"Unexpected checksum for {asset_name}: {digest}")
+            sys.exit(1)
 
     print(f"Extracting {asset_name}...")
     with zipfile.ZipFile(archive_path, 'r') as zip_ref:

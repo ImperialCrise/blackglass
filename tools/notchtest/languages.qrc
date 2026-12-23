@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/languages">
+        <file alias="blackglass_fr.json">../../app/languages/blackglass_fr.json</file>
+        <file alias="blackglass_es.json">../../app/languages/blackglass_es.json</file>
+        <file alias="blackglass_de.json">../../app/languages/blackglass_de.json</file>
+        <file alias="blackglass_it.json">../../app/languages/blackglass_it.json</file>
+        <file alias="blackglass_pt_BR.json">../../app/languages/blackglass_pt_BR.json</file>
+    </qresource>
+</RCC>

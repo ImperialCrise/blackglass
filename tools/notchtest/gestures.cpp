@@ -1,0 +1,317 @@
+// Checks the menu gestures with a fake SDL: the clock and mouse are driven by the test.
+#include "../../app/streaming/menu/notchcontroller.h"
+
+#include <QGuiApplication>
+#include <cstdio>
+
+static Uint32 s_Now = 1000;
+static int s_MouseX, s_MouseY;
+static Uint32 s_Buttons;
+static Uint32 s_WindowFlags = SDL_WINDOW_FULLSCREEN_DESKTOP;
+static SDL_bool s_Relative = SDL_FALSE;
+
+extern "C" {
+Uint32 SDL_GetTicks(void) { return s_Now; }
+Uint64 SDL_GetPerformanceCounter(void) { return s_Now; }
+Uint64 SDL_GetPerformanceFrequency(void) { return 1000; }
+void SDL_GetWindowSize(SDL_Window*, int* w, int* h) { if (w) *w = 1280; if (h) *h = 800; }
+void SDL_GetWindowPosition(SDL_Window*, int* x, int* y) { *x = 0; *y = 32; }
+Uint32 SDL_GetWindowFlags(SDL_Window*) { return s_WindowFlags; }
+Uint32 SDL_GetGlobalMouseState(int* x, int* y) { if (x) *x = s_MouseX; if (y) *y = s_MouseY + 32; return s_Buttons; }
+SDL_bool SDL_GetRelativeMouseMode(void) { return s_Relative; }
+SDL_Cursor* SDL_CreateSystemCursor(SDL_SystemCursor) { return nullptr; }
+SDL_Cursor* SDL_GetCursor(void) { return nullptr; }
+void SDL_SetCursor(SDL_Cursor*) {}
+void SDL_FreeCursor(SDL_Cursor*) {}
+}
+
+struct Host : NotchHost {
+    int opened = 0, closed = 0;
+    QVector<NotchMenu::Action> actions;
+    void menuOpened() override { opened++; }
+    void menuClosed() override { closed++; }
+    NotchMenu::Status status;
+    NotchMenu::Status menuStatus() override { return status; }
+    int menuLatency() override { return 5; }
+    bool isDesktopMode() override { return status.desktopMouse; }
+    void menuAction(NotchMenu::Action action) override
+    {
+        actions.append(action);
+        if (action == NotchMenu::Action::MouseDesktop || action == NotchMenu::Action::MouseGame) {
+            status.desktopMouse = action == NotchMenu::Action::MouseDesktop;
+        }
+    }
+    QVector<bool> answers;
+    void questionAnswered(bool allowed) override { answers.append(allowed); }
+    int picture = 0, settled = 0;
+    void pictureMoved(int points, bool done) override { picture = points; settled += done; }
+};
+
+struct Bench {
+    Host host;
+    NotchController controller {nullptr, &host};
+
+    void wait(int ms) { for (int i = 0; i < ms; i += 8) { s_Now += 8; controller.tick(); } }
+    bool move(int x, int y)
+    {
+        s_MouseX = x; s_MouseY = y;
+        SDL_Event e = {};
+        e.type = SDL_MOUSEMOTION; e.motion.x = x; e.motion.y = y; e.motion.state = s_Buttons;
+        return controller.handleEvent(e);
+    }
+    bool button(bool down, int which = SDL_BUTTON_LEFT)
+    {
+        s_Buttons = down ? SDL_BUTTON(which) : 0;
+        SDL_Event e = {};
+        e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+        e.button.button = which; e.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+        e.button.x = s_MouseX; e.button.y = s_MouseY;
+        return controller.handleEvent(e);
+    }
+    bool key(SDL_Scancode code, bool down, Uint16 mod = 0)
+    {
+        SDL_Event e = {};
+        e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+        e.key.timestamp = s_Now; e.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+        e.key.keysym.scancode = code; e.key.keysym.mod = mod;
+        return controller.handleEvent(e);
+    }
+    bool window(int type)
+    {
+        SDL_Event e = {};
+        e.type = SDL_WINDOWEVENT; e.window.event = type;
+        return controller.handleEvent(e);
+    }
+    void shortcut(int ms = 100)
+    {
+        key(SDL_SCANCODE_LGUI, true); key(SDL_SCANCODE_LCTRL, true); wait(ms);
+        key(SDL_SCANCODE_LCTRL, false); key(SDL_SCANCODE_LGUI, false);
+    }
+    bool isOpen() const { return controller.menu().isOpen(); }
+    void more() { clickOn(NotchMenu::Action::More); move(640, 60); wait(700); }
+    bool wheel(float y)
+    {
+        SDL_Event e = {};
+        e.type = SDL_MOUSEWHEEL; e.wheel.timestamp = s_Now; e.wheel.preciseY = y;
+        return controller.handleEvent(e);
+    }
+    void clickOn(NotchMenu::Action action)
+    {
+        QPointF p = controller.positionOf(action);
+        move(p.x(), p.y()); button(true); button(false);
+    }
+};
+
+static int s_Failures = 0;
+#define CHECK(condition) do { if (!(condition)) { s_Failures++; std::printf("FAILED line %d: %s\n", __LINE__, #condition); } } while (0)
+
+static void reset() { s_Buttons = 0; s_Relative = SDL_FALSE; s_WindowFlags = SDL_WINDOW_FULLSCREEN_DESKTOP; s_MouseX = s_MouseY = 400; }
+
+int main(int argc, char** argv)
+{
+    QGuiApplication app(argc, argv);
+
+    { reset(); Bench b; // push the cursor to the top middle
+      CHECK(!b.move(640, 0)); b.wait(80); CHECK(!b.controller.menu().isPeeking());
+      b.wait(150); CHECK(b.controller.menu().isPeeking());
+      b.wait(400); CHECK(b.isOpen() && b.host.opened == 1); }
+    { reset(); Bench b; // crossing the top, or stopping in a corner, opens nothing
+      b.move(640, 0); b.wait(200); b.move(640, 90); b.wait(800); CHECK(!b.isOpen() && !b.controller.menu().isVisible());
+      b.move(3, 0); b.wait(800); CHECK(!b.isOpen()); }
+    { reset(); Bench b; // dragging a window to the top opens nothing
+      b.button(true); b.move(640, 0); b.wait(800); CHECK(!b.isOpen()); }
+    { reset(); Bench b; // a click at the very top goes to Windows, and the menu does not open behind it
+      b.move(640, 0); b.wait(200); CHECK(!b.button(true)); CHECK(!b.button(false));
+      b.wait(900); CHECK(!b.isOpen()); b.move(640, 0); b.wait(900); CHECK(!b.isOpen());
+      b.move(640, 200); b.move(640, 0); b.wait(600); CHECK(b.isOpen()); }
+    { reset(); Bench b; // cursor above the window, level with the notch
+      s_MouseX = 640; s_MouseY = -20; b.window(SDL_WINDOWEVENT_LEAVE); b.wait(600); CHECK(b.isOpen()); }
+    // In a window: a small bar always there at the top of the picture
+    auto windowed = [] { reset(); s_WindowFlags = SDL_WINDOW_INPUT_FOCUS; };
+    { windowed(); Bench b; b.wait(600); // hovering opens it, leaving puts it back
+      CHECK(b.controller.menu().isHandle() && b.controller.menu().isVisible()); CHECK(b.controller.waitTimeout(1000) >= 100);
+      b.move(660, 9); b.wait(200); CHECK(b.controller.menu().isPeeking()); b.wait(250); CHECK(b.isOpen() && b.host.opened == 1);
+      b.move(640, 200); b.wait(1500); CHECK(b.isOpen());
+      b.move(100, 700); b.wait(1500); CHECK(!b.isOpen() && b.host.closed == 1 && b.controller.menu().isHandle()); }
+    { windowed(); Bench b; b.wait(600); // crossing it towards the title bar, or passing beside it, opens nothing
+      b.move(640, 10); b.wait(60); s_MouseY = -12; b.window(SDL_WINDOWEVENT_LEAVE); b.wait(900); CHECK(!b.isOpen());
+      b.move(400, 5); b.wait(900); CHECK(!b.isOpen()); CHECK(!b.button(true)); CHECK(!b.button(false));
+      b.move(640, 40); b.wait(900); CHECK(!b.isOpen()); CHECK(!b.button(true)); CHECK(!b.button(false)); }
+    { windowed(); Bench b; b.wait(600); // gone above the window: the menu goes away too
+      b.move(640, 8); b.wait(500); CHECK(b.isOpen()); s_MouseY = -60; b.window(SDL_WINDOWEVENT_LEAVE); b.wait(900); CHECK(!b.isOpen()); }
+    { windowed(); Bench b; b.wait(600); // a click on it opens it at once, then full screen
+      b.move(640, 8); CHECK(b.button(true)); CHECK(b.isOpen()); CHECK(b.button(false)); b.wait(600);
+      b.clickOn(NotchMenu::Action::ToggleFullScreen); CHECK(!b.isOpen());
+      CHECK(b.host.actions == QVector<NotchMenu::Action>{NotchMenu::Action::ToggleFullScreen});
+      s_WindowFlags = SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_INPUT_FOCUS; b.window(SDL_WINDOWEVENT_SIZE_CHANGED); b.wait(400);
+      CHECK(!b.controller.menu().isVisible()); }
+    { windowed(); Bench b; b.wait(600); // a window dragged onto it does not open it
+      b.move(640, 300); b.button(true); b.move(640, 8); b.wait(800); CHECK(!b.isOpen()); b.button(false); }
+    { windowed(); s_WindowFlags = 0; Bench b; b.wait(600); // another application is in use: it stays asleep
+      b.move(640, 8); b.wait(900); CHECK(!b.isOpen() && b.controller.menu().isHandle()); b.shortcut(); CHECK(b.isOpen()); }
+    { windowed(); s_Relative = SDL_TRUE; Bench b; b.host.status.desktopMouse = false; b.wait(600); // in game: a reminder of the shortcut, then nothing
+      CHECK(b.controller.menu().isAnnouncing()); b.wait(6000); CHECK(!b.controller.menu().isVisible());
+      b.shortcut(); CHECK(b.isOpen()); b.host.status.desktopMouse = true; b.shortcut(); b.wait(1500); CHECK(b.controller.menu().isShowingMode()); b.wait(3500); CHECK(b.controller.menu().isHandle()); }
+    { windowed(); Bench b; b.controller.announce("One"); b.wait(700); CHECK(b.controller.menu().isAnnouncing()); // a message, then the bar again
+      b.wait(3500); CHECK(b.controller.menu().isHandle()); }
+    { reset(); s_Relative = SDL_TRUE; Bench b; // in game too
+      b.move(640, 0); b.wait(800); CHECK(!b.isOpen()); b.shortcut(); CHECK(b.isOpen()); }
+
+    // With a real notch: the island is always there
+    auto withNotch = [](Bench& b) { b.controller.pretendNotch(162, 32); b.wait(4500); };
+    { reset(); Bench b; b.controller.pretendNotch(162, 32); // it says hello, then rests
+      b.wait(600); CHECK(b.controller.menu().isAnnouncing()); b.wait(3500);
+      CHECK(b.controller.menu().isIsland() && b.controller.menu().isVisible()); CHECK(b.controller.waitTimeout(1000) >= 100); }
+    { reset(); Bench b; withNotch(b); // hovering opens it, leaving closes it
+      b.move(560, 15); b.wait(120); CHECK(b.controller.menu().isPeeking()); b.wait(300); CHECK(b.isOpen() && b.host.opened == 1);
+      b.move(640, 200); b.wait(1500); CHECK(b.isOpen());
+      b.move(640, 700); b.wait(200); CHECK(b.isOpen()); b.move(640, 200); b.wait(800); CHECK(b.isOpen());
+      b.move(100, 700); b.wait(1200); CHECK(!b.isOpen() && b.host.closed == 1 && b.controller.menu().isIsland()); }
+    { reset(); Bench b; withNotch(b); // crossing it quickly does not open it, and beside it Windows keeps everything
+      b.move(640, 10); b.wait(100); b.move(640, 300); b.wait(800); CHECK(!b.isOpen() && b.controller.menu().isIsland());
+      b.move(300, 5); b.wait(800); CHECK(!b.isOpen()); CHECK(!b.button(true)); CHECK(!b.button(false)); }
+    { reset(); Bench b; withNotch(b); // a click on it opens it at once, sending nothing to Windows
+      b.move(640, 10); CHECK(b.button(true)); CHECK(b.isOpen()); CHECK(b.button(false)); CHECK(b.isOpen() && b.host.actions.isEmpty()); }
+    { reset(); Bench b; withNotch(b); // a window dropped on it does not open it
+      b.move(640, 300); b.button(true); b.move(640, 5); b.wait(500); CHECK(!b.isOpen()); b.button(false);
+      b.move(642, 5); b.wait(800); CHECK(!b.isOpen()); b.move(640, 300); b.move(640, 5); b.wait(500); CHECK(b.isOpen()); }
+    { reset(); Bench b; withNotch(b); // opened from the keyboard, it does not close by itself
+      b.move(100, 700); b.shortcut(); b.wait(2500); CHECK(b.isOpen()); }
+    { reset(); Bench b; withNotch(b); // in game it stays shown but ignores the mouse
+      s_Relative = SDL_TRUE; b.move(640, 10); b.wait(800); CHECK(!b.isOpen() && b.controller.menu().isIsland());
+      CHECK(!b.button(true)); CHECK(!b.button(false)); }
+    { reset(); Bench b; withNotch(b); // info hidden: nothing left on screen, but the notch still opens
+      b.shortcut(); b.wait(600); b.more(); b.clickOn(NotchMenu::Action::ToggleIsland);
+      CHECK(b.host.actions == QVector<NotchMenu::Action>{NotchMenu::Action::ToggleIsland});
+      b.host.status.island = false; b.shortcut(); b.wait(1500); CHECK(!b.isOpen() && !b.controller.menu().isVisible());
+      b.move(640, 300); b.move(500, 10); b.wait(800); CHECK(!b.isOpen()); b.move(640, 10); b.wait(500); CHECK(b.isOpen()); }
+    { reset(); Bench b; withNotch(b); // switching applications leaves it at rest
+      b.shortcut(); b.window(SDL_WINDOWEVENT_FOCUS_LOST); b.wait(100); CHECK(!b.isOpen() && b.controller.menu().isIsland()); }
+    { reset(); Bench b; b.shortcut(); b.wait(600); b.more(); // without a notch, the setting does not exist
+      b.clickOn(NotchMenu::Action::ToggleIsland); CHECK(b.host.actions.isEmpty()); }
+
+    { reset(); Bench b; // Cmd + Control opens then closes
+      CHECK(!b.key(SDL_SCANCODE_LGUI, true)); CHECK(!b.key(SDL_SCANCODE_RCTRL, true)); b.wait(80);
+      CHECK(b.key(SDL_SCANCODE_LGUI, false)); CHECK(b.isOpen()); CHECK(b.key(SDL_SCANCODE_RCTRL, false));
+      b.wait(500); b.shortcut(); CHECK(!b.isOpen() && b.host.closed == 1);
+      CHECK(!b.key(SDL_SCANCODE_A, true)); CHECK(!b.key(SDL_SCANCODE_A, false)); }
+    { reset(); Bench b; // Cmd + Control + F, long press or click: not the menu
+      b.key(SDL_SCANCODE_LGUI, true); b.key(SDL_SCANCODE_LCTRL, true); b.key(SDL_SCANCODE_F, true); b.key(SDL_SCANCODE_F, false);
+      b.key(SDL_SCANCODE_LCTRL, false); b.key(SDL_SCANCODE_LGUI, false); CHECK(!b.isOpen());
+      b.shortcut(900); CHECK(!b.isOpen());
+      b.key(SDL_SCANCODE_LGUI, true); b.key(SDL_SCANCODE_LCTRL, true); b.button(true); b.button(false);
+      b.key(SDL_SCANCODE_LCTRL, false); b.key(SDL_SCANCODE_LGUI, false); CHECK(!b.isOpen());
+      b.shortcut(); CHECK(b.isOpen()); }
+
+    { reset(); Bench b; // settings leave the menu open, shortcuts close it before acting
+      b.shortcut(); b.wait(600); b.more(); b.clickOn(NotchMenu::Action::ToggleStats); CHECK(b.isOpen());
+      b.clickOn(NotchMenu::Action::TaskView); CHECK(!b.isOpen() && b.host.closed == 1);
+      CHECK((b.host.actions == QVector<NotchMenu::Action>{NotchMenu::Action::ToggleStats, NotchMenu::Action::TaskView})); }
+    { reset(); Bench b; // click outside: closes, and nothing reaches Windows
+      b.shortcut(); b.wait(600); b.move(100, 700); CHECK(b.button(true)); CHECK(!b.isOpen()); CHECK(b.button(false));
+      CHECK(!b.button(true)); CHECK(!b.button(false)); CHECK(b.host.actions.isEmpty()); }
+    { reset(); Bench b; // pressing a button then releasing elsewhere cancels
+      b.shortcut(); b.wait(600); QPointF p = b.controller.positionOf(NotchMenu::Action::Quit);
+      b.move(p.x(), p.y()); b.button(true); b.move(640, 20); b.button(false); CHECK(b.host.actions.isEmpty() && b.isOpen()); }
+    { reset(); Bench b; // from the keyboard
+      b.shortcut(); b.wait(600); b.more(); CHECK(b.key(SDL_SCANCODE_RIGHT, true)); CHECK(b.key(SDL_SCANCODE_RIGHT, false));
+      b.key(SDL_SCANCODE_RIGHT, true); b.key(SDL_SCANCODE_RIGHT, false);
+      CHECK(b.key(SDL_SCANCODE_RETURN, true)); CHECK(!b.isOpen()); CHECK(b.key(SDL_SCANCODE_RETURN, false));
+      CHECK(b.host.actions == QVector<NotchMenu::Action>{NotchMenu::Action::ShowDesktop});
+      b.shortcut(); CHECK(b.isOpen()); CHECK(b.key(SDL_SCANCODE_ESCAPE, true)); CHECK(!b.isOpen()); CHECK(b.key(SDL_SCANCODE_ESCAPE, false)); }
+    { reset(); Bench b; // the original shortcuts still get through
+      b.shortcut(); CHECK(!b.key(SDL_SCANCODE_Q, true, KMOD_LCTRL | KMOD_LALT | KMOD_LSHIFT)); CHECK(!b.isOpen()); }
+    { reset(); Bench b; // switching applications closes everything
+      b.shortcut(); b.window(SDL_WINDOWEVENT_FOCUS_LOST); CHECK(!b.isOpen() && !b.controller.menu().isVisible());
+      CHECK(b.host.closed == 1); CHECK(b.controller.waitTimeout(1000) == 1000); }
+    { reset(); Bench b; // once the animation is over, the menu stops working
+      CHECK(b.controller.waitTimeout(1000) == 1000); b.shortcut(); CHECK(b.controller.waitTimeout(1000) == 8);
+      b.wait(1500); CHECK(b.controller.waitTimeout(1000) == 100);
+      b.shortcut(); b.wait(1500); CHECK(b.controller.waitTimeout(1000) == 1000); }
+
+    { reset(); Bench b; // without a relay on the PC, mic, camera and files do not respond
+      b.shortcut(); b.wait(600); b.more(); b.clickOn(NotchMenu::Action::ToggleMic); b.clickOn(NotchMenu::Action::SendFile);
+      CHECK(b.isOpen() && b.host.actions.isEmpty());
+      b.host.status.relay = true; b.wait(600); // the state is reread by itself
+      b.clickOn(NotchMenu::Action::ToggleMic); CHECK(b.isOpen()); b.clickOn(NotchMenu::Action::SendFile); CHECK(!b.isOpen());
+      CHECK((b.host.actions == QVector<NotchMenu::Action>{NotchMenu::Action::ToggleMic, NotchMenu::Action::SendFile})); }
+    { reset(); Bench b; // the keyboard skips the greyed-out row
+      b.shortcut(); b.wait(600); b.more();
+      for (auto code : {SDL_SCANCODE_RIGHT, SDL_SCANCODE_UP, SDL_SCANCODE_RETURN}) { b.key(code, true); b.key(code, false); }
+      CHECK(b.host.actions == QVector<NotchMenu::Action>{NotchMenu::Action::MouseDesktop}); }
+    { reset(); Bench b; b.wait(1000); CHECK(!b.controller.menu().isShowingMode()); // nothing to say at first
+      b.shortcut(); b.wait(600); b.clickOn(NotchMenu::Action::MouseGame); b.wait(500); // the menu makes way for the explanation
+      CHECK(!b.isOpen() && b.controller.menu().isShowingMode() && b.host.closed == 1);
+      b.controller.announce("One"); b.wait(500); CHECK(b.controller.menu().isShowingMode()); // the next message waits for its turn
+      b.wait(3000); CHECK(b.controller.menu().isAnnouncing()); b.wait(4000); CHECK(!b.controller.menu().isVisible());
+      b.host.status.desktopMouse = true; b.wait(300); CHECK(b.controller.menu().isShowingMode()); // a game that ends says it too
+      b.shortcut(); CHECK(b.isOpen()); b.wait(600); b.clickOn(NotchMenu::Action::MouseDesktop); CHECK(b.isOpen()); // already there
+      b.shortcut(); b.wait(4000); CHECK(!b.controller.menu().isVisible() && b.controller.waitTimeout(1000) == 1000); }
+    { reset(); Bench b; // a message shows, takes no click, then goes away
+      b.controller.announce("Screenshot ready to paste in Windows"); b.wait(700); CHECK(b.controller.menu().isVisible() && !b.isOpen());
+      b.move(640, 20); CHECK(!b.button(true)); CHECK(!b.button(false)); b.move(640, 300);
+      CHECK(b.controller.menu().isAnnouncing()); b.wait(3000); CHECK(!b.controller.menu().isVisible());
+      CHECK(b.controller.waitTimeout(1000) == 1000);
+      b.controller.announce("One"); b.shortcut(); CHECK(b.isOpen()); b.wait(4000); CHECK(b.isOpen()); }
+
+    // A PC application wants the mic
+    const NotchMenu::Question mic {"Discord wants your mic", true, false};
+    auto notched = [&](Bench& b) { reset(); withNotch(b); };
+    { Bench b; notched(b); b.controller.ask(mic); b.wait(800); // allowed: nothing reaches Windows, and the mouse goes back to it
+      CHECK(b.controller.menu().isAsking() && b.host.opened == 0); CHECK(!b.move(640, 500)); CHECK(!b.button(true)); CHECK(!b.button(false));
+      CHECK(b.move(640, 90)); CHECK(b.host.opened == 1); b.clickOn(NotchMenu::Action::Allow);
+      CHECK(b.host.answers == QVector<bool>{true} && b.host.closed == 1); b.wait(1000); CHECK(b.controller.menu().isIsland()); }
+    { windowed(); Bench b; b.wait(600); b.controller.ask(mic); b.wait(800); // refused, in a window
+      b.clickOn(NotchMenu::Action::NotNow); CHECK(b.host.answers == QVector<bool>{false}); b.wait(1000); CHECK(b.controller.menu().isHandle()); }
+    { Bench b; notched(b); b.controller.ask(mic); b.wait(5000); CHECK(b.controller.waitTimeout(1000) == 100); // it rests once shown
+      b.move(640, 90); b.move(640, 500); CHECK(b.host.opened == 1 && b.host.closed == 1); // passing over it
+      b.controller.ask({}); b.wait(1000); CHECK(b.controller.menu().isIsland() && b.host.answers.isEmpty()); } // the call is over
+    { Bench b; notched(b); b.controller.ask(mic); b.wait(800); // pressed then released elsewhere, or a window dragged over it: no answer
+      QPointF p = b.controller.positionOf(NotchMenu::Action::Allow); b.move(p.x(), p.y()); b.button(true); b.move(640, 600); CHECK(b.button(false));
+      CHECK(b.host.answers.isEmpty()); b.move(640, 600); CHECK(!b.button(true)); CHECK(!b.move(p.x(), p.y())); CHECK(!b.button(false));
+      CHECK(b.host.answers.isEmpty() && b.host.opened == b.host.closed); }
+    { Bench b; notched(b); b.controller.ask(mic); b.wait(800); b.move(640, 90); // the menu goes first, then the question comes back
+      b.shortcut(); CHECK(b.isOpen() && b.host.opened == 2 && b.host.closed == 1); b.wait(800); CHECK(b.isOpen());
+      b.shortcut(); b.wait(300); CHECK(b.controller.menu().isAsking()); b.controller.announce("One"); b.wait(300); CHECK(b.controller.menu().isAnnouncing());
+      b.wait(3500); CHECK(b.controller.menu().isAsking() && b.host.opened == b.host.closed); }
+    { Bench b; notched(b); s_Relative = SDL_TRUE; b.controller.ask(mic); b.wait(300); // in game: a message, then the question once out of it
+      CHECK(b.controller.menu().isAnnouncing()); b.wait(6000); CHECK(b.controller.menu().isIsland());
+      s_Relative = SDL_FALSE; b.wait(300); CHECK(b.controller.menu().isAsking()); s_Relative = SDL_TRUE; b.wait(1000); CHECK(b.controller.menu().isIsland()); }
+
+    { reset(); Bench b; // the menu opens small, and what is hidden cannot be clicked by accident
+      b.shortcut(); b.wait(800); CHECK(!b.controller.menu().isExpanded());
+      b.clickOn(NotchMenu::Action::TaskView); CHECK(b.host.actions.isEmpty() && !b.isOpen()); // below the small menu: that is outside
+      b.shortcut(); b.wait(800); b.more(); CHECK(b.controller.menu().isExpanded() && b.isOpen()); b.more(); CHECK(!b.controller.menu().isExpanded());
+      b.key(SDL_SCANCODE_RIGHT, true); b.key(SDL_SCANCODE_RETURN, true);
+      CHECK(b.host.actions == QVector<NotchMenu::Action>{NotchMenu::Action::Snip}); }
+
+    // Something useful is hidden by the notch: the picture slides down
+    { Bench b; notched(b); b.controller.setRoomWanted(true); b.wait(40); CHECK(b.host.picture > 0 && b.host.picture < 32 && b.controller.waitTimeout(1000) == 8);
+      b.wait(600); CHECK(b.host.picture == 32 && b.host.settled == 1 && b.controller.pictureOffset() == 32 && b.controller.waitTimeout(1000) >= 100);
+      b.controller.setRoomWanted(false); b.wait(700); CHECK(b.host.picture == 0 && b.host.settled == 2); }
+    { Bench b; notched(b); b.move(640, 400); b.button(true); b.controller.setRoomWanted(true); b.wait(600); CHECK(b.host.picture == 0); // never during a drag
+      b.button(false); b.wait(600); CHECK(b.host.picture == 32); }
+    { Bench b; notched(b); b.move(640, 10); CHECK(b.wheel(0.6f)); CHECK(b.wheel(0.6f)); b.wait(700); // two fingers on the notch
+      CHECK(b.host.picture == 32 && !b.isOpen()); b.move(200, 12); CHECK(b.wheel(-1.5f)); b.wait(700); CHECK(b.host.picture == 0);
+      b.move(640, 400); b.wait(300); CHECK(!b.wheel(3)); b.wait(600); CHECK(b.host.picture == 0); }
+    { Bench b; notched(b); b.move(640, 10); b.wheel(2); b.wait(100); CHECK(b.wheel(-0.5f)); CHECK(b.wheel(-5)); b.wait(700); CHECK(b.host.picture == 32); } // one movement, one change
+    { Bench b; notched(b); b.controller.setRoomWanted(true); b.wait(600); // put back up by hand: until the next time
+      b.key(SDL_SCANCODE_LGUI, true); b.key(SDL_SCANCODE_LCTRL, true); CHECK(b.key(SDL_SCANCODE_UP, true)); CHECK(b.key(SDL_SCANCODE_UP, false));
+      b.key(SDL_SCANCODE_LCTRL, false); b.key(SDL_SCANCODE_LGUI, false); b.wait(700); CHECK(b.host.picture == 0 && !b.isOpen());
+      b.controller.setRoomWanted(false); b.wait(100); b.controller.setRoomWanted(true); b.wait(700); CHECK(b.host.picture == 32); }
+    { Bench b; notched(b); b.shortcut(); b.wait(800); b.clickOn(NotchMenu::Action::Snip); b.wait(500); CHECK(b.host.picture == 32); // at once, then the PC decides
+      b.controller.setRoomWanted(true); b.wait(4000); CHECK(b.host.picture == 32); b.controller.setRoomWanted(false); b.wait(700); CHECK(b.host.picture == 0); }
+    { Bench b; notched(b); b.shortcut(); b.wait(800); b.clickOn(NotchMenu::Action::Snip); b.wait(3000); CHECK(b.host.picture == 0); } // an old companion: back up by itself
+    { windowed(); Bench b; b.wait(600); b.controller.setRoomWanted(true); b.wait(700); CHECK(b.host.picture == 0); } // no notch, nothing to clear
+
+    // Beside the island, its sides fold away; the real notch still opens the menu
+    { Bench b; notched(b); const int edge = 640 + b.controller.menu().islandWidth() / 2;
+      b.move(edge + 30, 12); b.wait(600); CHECK(b.controller.menu().isTucked()); b.move(edge - 20, 12); CHECK(!b.button(true)); CHECK(!b.button(false));
+      b.wait(800); CHECK(!b.isOpen()); b.move(640, 300); b.wait(600); CHECK(!b.controller.menu().isTucked() && b.controller.menu().isIsland());
+      b.move(edge - 20, 12); b.wait(500); CHECK(b.isOpen()); }
+    { Bench b; notched(b); const int edge = 640 + b.controller.menu().islandWidth() / 2;
+      b.move(edge + 30, 12); b.wait(600); b.move(640, 12); b.wait(500); CHECK(b.isOpen()); }
+
+    std::printf(s_Failures ? "%d failure(s)\n" : "Gestures: all good\n", s_Failures);
+    return s_Failures != 0;
+}

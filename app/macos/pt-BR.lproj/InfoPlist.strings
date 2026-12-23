@@ -1,0 +1,4 @@
+NSLocalNetworkUsageDescription = "O Blackglass usa a rede local para encontrar, ligar e mostrar seu PC.";
+NSMicrophoneUsageDescription = "O Blackglass envia seu microfone ao PC quando um aplicativo do Windows o escuta e você o ativou no menu.";
+NSCameraUsageDescription = "O Blackglass envia sua câmera ao PC quando um aplicativo do Windows a usa e você a ativou no menu.";
+NSDesktopFolderUsageDescription = "O Blackglass detecta suas capturas na mesa para enviá-las ao PC. Você pode desativar isso no menu.";

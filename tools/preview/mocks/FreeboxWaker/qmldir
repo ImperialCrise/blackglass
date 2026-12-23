@@ -1,0 +1,2 @@
+module FreeboxWaker
+singleton FreeboxWaker 1.0 FreeboxWaker.qml

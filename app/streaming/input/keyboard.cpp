@@ -3,6 +3,7 @@
 #include <Limelight.h>
 #include "SDL_compat.h"
 
+#include <iterator>
 #include <string.h>
 #include <utility>
 
@@ -189,13 +190,57 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
     }
 }
 
+void SdlInputHandler::setAbsoluteMouseMode(bool absolute)
+{
+    if (absolute == m_AbsoluteMouseMode) {
+        return;
+    }
+
+    // Mac shortcuts change with the mode: nothing must stay pressed
+    raiseAllKeys();
+
+    bool captured = isCaptureActive();
+    if (captured) {
+        setCaptureActive(false);
+    }
+    m_AbsoluteMouseMode = absolute;
+    if (captured) {
+        setCaptureActive(true);
+    }
+}
+
+void SdlInputHandler::setWantsSystemKeys(bool wanted)
+{
+    m_CaptureSystemKeysMode = wanted ? StreamingPreferences::CSK_ALWAYS : StreamingPreferences::CSK_OFF;
+    updateKeyboardGrabState();
+}
+
+// Presses the keys in order, then releases them in reverse order
+void SdlInputHandler::tapKeys(std::initializer_list<short> keyCodes)
+{
+    auto modifierOf = [](short keyCode) -> char {
+        switch (keyCode) {
+        case 0x5B: return MODIFIER_META;
+        case 0xA0: return MODIFIER_SHIFT;
+        case 0xA2: return MODIFIER_CTRL;
+        case 0xA4: return MODIFIER_ALT;
+        default: return 0;
+        }
+    };
+
+    char modifiers = 0;
+    for (short keyCode : keyCodes) {
+        modifiers |= modifierOf(keyCode);
+        LiSendKeyboardEvent2((short)(0x8000 | keyCode), KEY_ACTION_DOWN, modifiers, 0);
+    }
+    for (auto it = std::rbegin(keyCodes); it != std::rend(keyCodes); ++it) {
+        modifiers &= ~modifierOf(*it);
+        LiSendKeyboardEvent2((short)(0x8000 | *it), KEY_ACTION_UP, modifiers, 0);
+    }
+}
+
 void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
 {
-    short keyCode;
-    char modifiers;
-    char flags;
-    bool shouldNotConvertToScanCodeOnServer = false;
-
     if (event->repeat) {
         // Ignore repeat key down events
         SDL_assert(event->state == SDL_PRESSED);
@@ -232,6 +277,27 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
             }
         }
     }
+
+    // In Game mode each key keeps its place: a game may use any of them
+    if (m_UseMacShortcuts && m_AbsoluteMouseMode) {
+        const QVector<SDL_KeyboardEvent> translated = m_MacShortcuts.translate(*event);
+        for (const SDL_KeyboardEvent& key : translated) {
+            sendKeyEvent(&key);
+        }
+    }
+    else {
+        sendKeyEvent(event);
+    }
+
+    updateMacScreenshotKeys(event->keysym.mod);
+}
+
+void SdlInputHandler::sendKeyEvent(const SDL_KeyboardEvent* event)
+{
+    short keyCode;
+    char modifiers;
+    char flags;
+    bool shouldNotConvertToScanCodeOnServer = false;
 
     // Set modifier flags
     modifiers = 0;
@@ -529,8 +595,32 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
                          flags);
 }
 
+// When Windows receives all keys, macOS no longer sees its screenshot shortcuts.
+// The keyboard is handed back while Cmd and Shift are held; other keys still reach us.
+void SdlInputHandler::updateMacScreenshotKeys(Uint16 modifiers)
+{
+#if defined(Q_OS_DARWIN) && SDL_VERSION_ATLEAST(2, 0, 18)
+    bool lend = m_MacScreenshotKeys && m_KeyboardCaptureActive && (modifiers & KMOD_GUI) && (modifiers & KMOD_SHIFT);
+    if (lend == m_KeysLentToMac) {
+        return;
+    }
+    if (lend) {
+        // Neutral key, so that releasing the Windows key does not open Start
+        tapKeys({0xE8});
+        SDL_SetWindowKeyboardGrab(m_Window, SDL_FALSE);
+        m_KeysLentToMac = true;
+    }
+    else {
+        updateKeyboardGrabState();
+    }
+#else
+    (void)modifiers;
+#endif
+}
+
 void SdlInputHandler::raiseAllKeys()
 {
+    m_MacShortcuts.reset();
     if (m_KeysDown.isEmpty()) {
         return;
     }

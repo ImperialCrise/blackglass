@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The icon near the clock: the same slab, simple enough for 16 pixels. See icon.sh -->
+  <defs>
+    <radialGradient id="spill" cx="512" cy="330" r="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a9f2d8"/><stop offset=".45" stop-color="#4fb896" stop-opacity=".75"/><stop offset="1" stop-color="#1c4a3d" stop-opacity=".55"/>
+    </radialGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="220" fill="#0a0f0f"/>
+  <rect x="64" y="64" width="896" height="896" rx="220" fill="url(#spill)"/>
+  <rect x="96" y="96" width="832" height="832" rx="192" fill="none" stroke="#a9f2d8" stroke-width="64"/>
+  <path d="M256 64 H768 V250 A90 90 0 0 1 678 340 H346 A90 90 0 0 1 256 250 Z" fill="#050808"/>
+</svg>

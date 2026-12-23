@@ -73,6 +73,10 @@ public:
     // New entries must go at the end of the enum
     // to avoid renumbering existing entries (which
     // would affect existing user preferences).
+    // What wakes the PC when the Mac is not at home
+    enum RemoteWake { RW_NONE, RW_FREEBOX, RW_LINK };
+    Q_ENUM(RemoteWake)
+
     enum Language
     {
         LANG_AUTO,
@@ -121,6 +125,7 @@ public:
     Q_PROPERTY(int width MEMBER width NOTIFY displayModeChanged)
     Q_PROPERTY(int height MEMBER height NOTIFY displayModeChanged)
     Q_PROPERTY(int fps MEMBER fps NOTIFY displayModeChanged)
+    Q_PROPERTY(bool matchDisplay MEMBER matchDisplay NOTIFY displayModeChanged)
     Q_PROPERTY(int bitrateKbps MEMBER bitrateKbps NOTIFY bitrateChanged)
     Q_PROPERTY(bool unlockBitrate MEMBER unlockBitrate NOTIFY unlockBitrateChanged)
     Q_PROPERTY(bool autoAdjustBitrate MEMBER autoAdjustBitrate NOTIFY autoAdjustBitrateChanged)
@@ -130,6 +135,12 @@ public:
     Q_PROPERTY(bool multiController MEMBER multiController NOTIFY multiControllerChanged)
     Q_PROPERTY(bool enableMdns MEMBER enableMdns NOTIFY enableMdnsChanged)
     Q_PROPERTY(bool quitAppAfter MEMBER quitAppAfter NOTIFY quitAppAfterChanged)
+    Q_PROPERTY(bool usbMouse MEMBER usbMouse NOTIFY usbMouseChanged)
+    Q_PROPERTY(bool sharedClipboard MEMBER sharedClipboard NOTIFY sharedClipboardChanged)
+    Q_PROPERTY(bool autoGameMode MEMBER autoGameMode NOTIFY autoGameModeChanged)
+    Q_PROPERTY(bool macShortcuts MEMBER macShortcuts NOTIFY macShortcutsChanged)
+    Q_PROPERTY(RemoteWake remoteWake MEMBER remoteWake NOTIFY remoteWakeChanged)
+    Q_PROPERTY(QString wakeLink MEMBER wakeLink NOTIFY wakeLinkChanged)
     Q_PROPERTY(bool absoluteMouseMode MEMBER absoluteMouseMode NOTIFY absoluteMouseModeChanged)
     Q_PROPERTY(bool absoluteTouchMode MEMBER absoluteTouchMode NOTIFY absoluteTouchModeChanged)
     Q_PROPERTY(bool framePacing MEMBER framePacing NOTIFY framePacingChanged)
@@ -163,6 +174,8 @@ public:
     int width;
     int height;
     int fps;
+    bool matchDisplay; // Follow the size of the Mac screen, notch included
+    bool notchIsland; // Latency and frames per second on each side of the notch
     int bitrateKbps;
     bool unlockBitrate;
     bool autoAdjustBitrate;
@@ -173,6 +186,12 @@ public:
     bool enableMdns;
     bool quitAppAfter;
     bool absoluteMouseMode;
+    bool usbMouse; // In game mode, virtual USB mouse on the PC
+    bool sharedClipboard;
+    bool autoGameMode;
+    bool macShortcuts;
+    RemoteWake remoteWake;
+    QString wakeLink;
     bool absoluteTouchMode;
     bool framePacing;
     bool connectionWarnings;
@@ -213,6 +232,12 @@ signals:
     void enableMdnsChanged();
     void quitAppAfterChanged();
     void absoluteMouseModeChanged();
+    void usbMouseChanged();
+    void sharedClipboardChanged();
+    void autoGameModeChanged();
+    void macShortcutsChanged();
+    void remoteWakeChanged();
+    void wakeLinkChanged();
     void absoluteTouchModeChanged();
     void audioConfigChanged();
     void videoCodecConfigChanged();

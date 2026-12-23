@@ -5,6 +5,7 @@
 #include "settings/streamingpreferences.h"
 
 #include <QSize>
+#include <atomic>
 
 #define SDL_CODE_FRAME_READY 0
 
@@ -79,4 +80,8 @@ public:
     virtual void renderFrameOnMainThread() = 0;
     virtual void setHdrMode(bool enabled) = 0;
     virtual bool notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO info) = 0;
+
+    // Last elapsed second, for the notch menu. -1 while there is no measurement.
+    static inline std::atomic<int> s_ShownFps {-1};
+    static inline std::atomic<int> s_LostPercent {0};
 };

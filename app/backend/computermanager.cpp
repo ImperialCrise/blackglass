@@ -130,159 +130,6 @@ public:
     }
 
 private:
-    bool tryPollComputer(QNetworkAccessManager* nam, NvAddress address, bool& changed)
-    {
-        QString computerUuid;
-        QString computerName;
-        QString serverId;
-        QSslCertificate serverCert;
-        bool isNvidiaServerSoftware;
-        uint16_t httpsPort;
-        {
-            QReadLocker lock(&m_Computer->lock);
-            computerUuid = m_Computer->uuid;
-            computerName = m_Computer->name;
-            serverId = m_Computer->serverId;
-            serverCert = m_Computer->serverCert;
-            isNvidiaServerSoftware = m_Computer->isNvidiaServerSoftware;
-            httpsPort = (m_Computer->state == NvComputer::CS_ONLINE && address == m_Computer->activeAddress)
-                            ? m_Computer->activeHttpsPort
-                            : 0;
-        }
-
-        bool isCaTrusted = NvComputer::isCaTrustedServerId(serverId);
-        NvHTTP http(address, httpsPort, serverCert, !isNvidiaServerSoftware, nam, isCaTrusted);
-
-        QString serverInfo;
-        try {
-            serverInfo = http.getServerInfo(NvHTTP::NvLogLevel::NVLL_NONE, true);
-        } catch (...) {
-            return false;
-        }
-
-        NvComputer newState(http, serverInfo);
-
-        if (serverId.isEmpty()) {
-            // Unmigrated legacy host: verify legacy uniqueid once, then migrate to the new identity
-            if (newState.legacyUniqueId != computerUuid) {
-                qInfo() << "Found unexpected PC" << newState.name << "looking for" << computerName;
-                return false;
-            }
-
-            VerifiedServerIdentity verified = fetchVerifiedServerIdentity(address, http.httpsPort(), IDENTITY_POLL_TIMEOUT_MS);
-            if (!verified.valid) {
-                return false;
-            }
-
-            if (!legacyPairedCertMatchesIdentity(serverCert, address, http.httpsPort(), verified.serverId)) {
-                qWarning() << "Saved legacy certificate for" << computerName
-                           << "does not match verified identity at" << address.toString();
-                return false;
-            }
-
-            {
-                QReadLocker lock(&m_ComputerManager->m_Lock);
-                QSharedPointer<NvComputer> owner = m_ComputerManager->findHostByServerIdLocked(verified.serverId);
-                if (owner && owner != m_Computer) {
-                    QReadLocker ownerLock(&owner->lock);
-                    qWarning() << "Refusing to migrate" << computerName
-                               << "to server ID already owned by" << owner->name;
-                    return false;
-                }
-            }
-
-            if (NvComputer::isCaTrustedServerId(verified.serverId)) {
-                // Re-verify over OS-CA-trusted HTTPS so we don't accept stale pinned-cert or HTTP-only state
-                http.setPreferHttps(true);
-                http.setServerCert(QSslCertificate());
-                try {
-                    serverInfo = http.getServerInfo(NvHTTP::NvLogLevel::NVLL_NONE, true);
-                } catch (...) {
-                    return false;
-                }
-                newState = NvComputer(http, serverInfo);
-                if (newState.legacyUniqueId != computerUuid) {
-                    return false;
-                }
-            }
-
-            newState.serverId = verified.serverId;
-
-            // Serialize legacy migration under m_Lock (write) so concurrent polling or
-            // PendingAddTask calls cannot create duplicate serverIds or disagree on identity.
-            QWriteLocker lock(&m_ComputerManager->m_Lock);
-            if (m_ComputerManager->m_KnownHosts.value(computerUuid) != m_Computer) {
-                return false;
-            }
-
-            QSharedPointer<NvComputer> owner = m_ComputerManager->findHostByServerIdLocked(verified.serverId);
-            if (owner && owner != m_Computer) {
-                QReadLocker ownerLock(&owner->lock);
-                qWarning() << "Refusing to migrate" << computerName
-                           << "to server ID already owned by" << owner->name;
-                return false;
-            }
-
-            QString currentServerId;
-            QSslCertificate currentServerCert;
-            {
-                QReadLocker computerLock(&m_Computer->lock);
-                currentServerId = m_Computer->serverId;
-                currentServerCert = m_Computer->serverCert;
-            }
-
-            if (!currentServerId.isEmpty() && currentServerId != verified.serverId) {
-                qWarning() << "Host" << computerName << "was already migrated to a different server ID"
-                           << currentServerId << "(expected" << verified.serverId << ")";
-                return false;
-            }
-
-            if (currentServerId.isEmpty() && currentServerCert != serverCert &&
-                !legacyPairedCertMatchesIdentity(currentServerCert, address, http.httpsPort(), verified.serverId)) {
-                qWarning() << "Saved legacy certificate for" << computerName
-                           << "changed and no longer matches verified identity at" << address.toString();
-                return false;
-            }
-
-            changed = m_Computer->update(newState);
-            if (currentServerId.isEmpty()) {
-                qInfo() << "Migrated host" << computerName << "to server ID" << verified.serverId;
-            }
-            return true;
-        }
-        else if (isCaTrusted) {
-            // For CA-trusted hosts, verify the CA identity whenever we rediscovered the HTTPS port
-            // (startup, offline->online, or switching addresses). Steady-state polls on the active
-            // address rely on NvHTTP's strict OS CA + hostname verification.
-            if (httpsPort == 0) {
-                VerifiedServerIdentity verified = fetchVerifiedServerIdentity(address, http.httpsPort(), IDENTITY_POLL_TIMEOUT_MS);
-                if (!verified.valid || verified.serverId != serverId) {
-                    qInfo() << "Found unexpected PC" << newState.name << "looking for" << computerName;
-                    return false;
-                }
-            }
-
-            newState.serverId = serverId;
-        }
-        else if (serverCert.isNull()) {
-            // Unpaired self-signed host: prove private-key possession matches our stored SPKI serverId
-            VerifiedServerIdentity verified = fetchVerifiedServerIdentity(address, http.httpsPort(), IDENTITY_POLL_TIMEOUT_MS);
-            if (!verified.valid || verified.serverId != serverId) {
-                qInfo() << "Found unexpected PC" << newState.name << "looking for" << computerName;
-                return false;
-            }
-
-            newState.serverId = serverId;
-        }
-        else {
-            // Paired self-signed host: NvHTTP enforced pinned serverCert over HTTPS (no HTTP fallback on TLS error)
-            newState.serverId = serverId;
-        }
-
-        changed = m_Computer->update(newState);
-        return true;
-    }
-
     bool updateAppList(QNetworkAccessManager* nam, bool& changed)
     {
         NvHTTP http(m_Computer.data(), nam);
@@ -336,7 +183,7 @@ private:
                         return;
                     }
 
-                    if (tryPollComputer(&nam, address, stateChanged)) {
+                    if (ComputerManager::pollComputer(m_ComputerManager, m_Computer, &nam, address, stateChanged)) {
                         if (!wasOnline) {
                             QReadLocker lock(&m_Computer->lock);
                             qInfo() << m_Computer->name << "is now online at" << m_Computer->activeAddress.toString();
@@ -400,6 +247,169 @@ private:
     ComputerManager* m_ComputerManager;
     QSharedPointer<NvComputer> m_Computer;
 };
+
+bool ComputerManager::pollComputer(ComputerManager* manager, QSharedPointer<NvComputer> computer,
+                                   QNetworkAccessManager* nam, NvAddress address, bool& changed)
+{
+    QString computerUuid;
+    QString computerName;
+    QString serverId;
+    QSslCertificate serverCert;
+    bool isNvidiaServerSoftware;
+    uint16_t httpsPort;
+    {
+        QReadLocker lock(&computer->lock);
+        computerUuid = computer->uuid;
+        computerName = computer->name;
+        serverId = computer->serverId;
+        serverCert = computer->serverCert;
+        isNvidiaServerSoftware = computer->isNvidiaServerSoftware;
+        httpsPort = (computer->state == NvComputer::CS_ONLINE && address == computer->activeAddress)
+                        ? computer->activeHttpsPort
+                        : 0;
+    }
+
+    bool isCaTrusted = NvComputer::isCaTrustedServerId(serverId);
+    NvHTTP http(address, httpsPort, serverCert, !isNvidiaServerSoftware, nam, isCaTrusted);
+
+    QString serverInfo;
+    try {
+        serverInfo = http.getServerInfo(NvHTTP::NvLogLevel::NVLL_NONE, true);
+    } catch (...) {
+        return false;
+    }
+
+    NvComputer newState(http, serverInfo);
+
+    if (serverId.isEmpty()) {
+        // Unmigrated legacy host: verify legacy uniqueid once, then migrate to the new identity
+        if (newState.legacyUniqueId != computerUuid) {
+            qInfo() << "Found unexpected PC" << newState.name << "looking for" << computerName;
+            return false;
+        }
+
+        if (manager == nullptr) {
+            // Reconnecting: only the list of known hosts may migrate one. The pinned certificate already proved who answers.
+            if (serverCert.isNull()) {
+                return false;
+            }
+            changed = computer->update(newState);
+            return true;
+        }
+
+        VerifiedServerIdentity verified = fetchVerifiedServerIdentity(address, http.httpsPort(), IDENTITY_POLL_TIMEOUT_MS);
+        if (!verified.valid) {
+            return false;
+        }
+
+        if (!legacyPairedCertMatchesIdentity(serverCert, address, http.httpsPort(), verified.serverId)) {
+            qWarning() << "Saved legacy certificate for" << computerName
+                       << "does not match verified identity at" << address.toString();
+            return false;
+        }
+
+        {
+            QReadLocker lock(&manager->m_Lock);
+            QSharedPointer<NvComputer> owner = manager->findHostByServerIdLocked(verified.serverId);
+            if (owner && owner != computer) {
+                QReadLocker ownerLock(&owner->lock);
+                qWarning() << "Refusing to migrate" << computerName
+                           << "to server ID already owned by" << owner->name;
+                return false;
+            }
+        }
+
+        if (NvComputer::isCaTrustedServerId(verified.serverId)) {
+            // Re-verify over OS-CA-trusted HTTPS so we don't accept stale pinned-cert or HTTP-only state
+            http.setPreferHttps(true);
+            http.setServerCert(QSslCertificate());
+            try {
+                serverInfo = http.getServerInfo(NvHTTP::NvLogLevel::NVLL_NONE, true);
+            } catch (...) {
+                return false;
+            }
+            newState = NvComputer(http, serverInfo);
+            if (newState.legacyUniqueId != computerUuid) {
+                return false;
+            }
+        }
+
+        newState.serverId = verified.serverId;
+
+        // Serialize legacy migration under m_Lock (write) so concurrent polling or
+        // PendingAddTask calls cannot create duplicate serverIds or disagree on identity.
+        QWriteLocker lock(&manager->m_Lock);
+        if (manager->m_KnownHosts.value(computerUuid) != computer) {
+            return false;
+        }
+
+        QSharedPointer<NvComputer> owner = manager->findHostByServerIdLocked(verified.serverId);
+        if (owner && owner != computer) {
+            QReadLocker ownerLock(&owner->lock);
+            qWarning() << "Refusing to migrate" << computerName
+                       << "to server ID already owned by" << owner->name;
+            return false;
+        }
+
+        QString currentServerId;
+        QSslCertificate currentServerCert;
+        {
+            QReadLocker computerLock(&computer->lock);
+            currentServerId = computer->serverId;
+            currentServerCert = computer->serverCert;
+        }
+
+        if (!currentServerId.isEmpty() && currentServerId != verified.serverId) {
+            qWarning() << "Host" << computerName << "was already migrated to a different server ID"
+                       << currentServerId << "(expected" << verified.serverId << ")";
+            return false;
+        }
+
+        if (currentServerId.isEmpty() && currentServerCert != serverCert &&
+            !legacyPairedCertMatchesIdentity(currentServerCert, address, http.httpsPort(), verified.serverId)) {
+            qWarning() << "Saved legacy certificate for" << computerName
+                       << "changed and no longer matches verified identity at" << address.toString();
+            return false;
+        }
+
+        changed = computer->update(newState);
+        if (currentServerId.isEmpty()) {
+            qInfo() << "Migrated host" << computerName << "to server ID" << verified.serverId;
+        }
+        return true;
+    }
+    else if (isCaTrusted) {
+        // For CA-trusted hosts, verify the CA identity whenever we rediscovered the HTTPS port
+        // (startup, offline->online, or switching addresses). Steady-state polls on the active
+        // address rely on NvHTTP's strict OS CA + hostname verification.
+        if (httpsPort == 0) {
+            VerifiedServerIdentity verified = fetchVerifiedServerIdentity(address, http.httpsPort(), IDENTITY_POLL_TIMEOUT_MS);
+            if (!verified.valid || verified.serverId != serverId) {
+                qInfo() << "Found unexpected PC" << newState.name << "looking for" << computerName;
+                return false;
+            }
+        }
+
+        newState.serverId = serverId;
+    }
+    else if (serverCert.isNull()) {
+        // Unpaired self-signed host: prove private-key possession matches our stored SPKI serverId
+        VerifiedServerIdentity verified = fetchVerifiedServerIdentity(address, http.httpsPort(), IDENTITY_POLL_TIMEOUT_MS);
+        if (!verified.valid || verified.serverId != serverId) {
+            qInfo() << "Found unexpected PC" << newState.name << "looking for" << computerName;
+            return false;
+        }
+
+        newState.serverId = serverId;
+    }
+    else {
+        // Paired self-signed host: NvHTTP enforced pinned serverCert over HTTPS (no HTTP fallback on TLS error)
+        newState.serverId = serverId;
+    }
+
+    changed = computer->update(newState);
+    return true;
+}
 
 ComputerManager::ComputerManager(StreamingPreferences* prefs)
     : m_Prefs(prefs),

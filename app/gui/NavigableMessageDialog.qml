@@ -46,6 +46,7 @@ NavigableDialog {
             property string dialogText
 
             id: dialogLabel
+            textFormat: Text.PlainText
             text: dialogText + ((helpText && (standardButtons & Dialog.Help)) ? (helpTextSeparator + helpText) : "")
             wrapMode: Text.Wrap
             elide: Label.ElideRight
@@ -59,6 +60,7 @@ NavigableDialog {
 
     footer: DialogButtonBox {
         id: dialogButtonBox
+        background: null
         standardButtons: dialog.standardButtons
 
         delegate: Button {

@@ -5,7 +5,7 @@ unix:!macx {
     TARGET = moonlight
 } else {
     # On macOS, this is the name displayed in the global menu bar
-    TARGET = Moonlight
+    TARGET = Blackglass
 }
 
 include(../globaldefs.pri)
@@ -158,15 +158,19 @@ win32:!winrt {
 macx {
     !disable-prebuilts {
         LIBS += -lssl.3 -lcrypto.3 -lexpat -lavcodec.63 -lavutil.61 -lswscale.10 -lopus.0 -lSDL2 -lSDL2_ttf -lplacebo
-        CONFIG += discord-rpc libplacebo
+        CONFIG += libplacebo
     }
 
-    LIBS += -lobjc -framework VideoToolbox -framework AVFoundation -framework CoreVideo -framework CoreGraphics -framework CoreMedia -framework AppKit -framework Metal -framework QuartzCore
+    LIBS += -lobjc -framework VideoToolbox -framework AVFoundation -framework CoreVideo -framework CoreGraphics -framework CoreMedia -framework CoreAudio -framework AudioToolbox -framework AppKit -framework Metal -framework QuartzCore
     CONFIG += ffmpeg
 }
 
 SOURCES += \
     backend/nvaddress.cpp \
+    backend/freeboxwaker.cpp \
+    backend/linkwaker.cpp \
+    settings/formername.cpp \
+    settings/phrases.cpp \
     backend/nvapp.cpp \
     cli/pair.cpp \
     main.cpp \
@@ -189,9 +193,18 @@ SOURCES += \
     streaming/input/gamepad.cpp \
     streaming/input/input.cpp \
     streaming/input/keyboard.cpp \
+    streaming/input/macshortcuts.cpp \
     streaming/input/mouse.cpp \
     streaming/input/reltouch.cpp \
     streaming/session.cpp \
+    streaming/reconnector.cpp \
+    streaming/menu/notchmenu.cpp \
+    streaming/menu/notchcontroller.cpp \
+    streaming/menu/notchdemo.cpp \
+    streaming/relay/relaylink.cpp \
+    streaming/relay/screenshotwatcher.cpp \
+    streaming/relay/macbridge.cpp \
+    streaming/displaymode.cpp \
     streaming/audio/audio.cpp \
     streaming/audio/renderers/sdlaud.cpp \
     gui/computermodel.cpp \
@@ -209,6 +222,10 @@ SOURCES += \
 HEADERS += \
     SDL_compat.h \
     backend/nvaddress.h \
+    backend/freeboxwaker.h \
+    backend/linkwaker.h \
+    settings/formername.h \
+    settings/phrases.h \
     backend/nvapp.h \
     cli/pair.h \
     settings/compatfetcher.h \
@@ -228,7 +245,18 @@ HEADERS += \
     cli/startstream.h \
     settings/streamingpreferences.h \
     streaming/input/input.h \
+    streaming/input/macshortcuts.h \
     streaming/session.h \
+    streaming/reconnector.h \
+    streaming/menu/notchmenu.h \
+    streaming/menu/notchcontroller.h \
+    streaming/menu/notchlayer.h \
+    streaming/menu/notchdemo.h \
+    streaming/relay/relaylink.h \
+    streaming/relay/screenshotwatcher.h \
+    streaming/relay/macmedia.h \
+    streaming/relay/macbridge.h \
+    streaming/displaymode.h \
     streaming/audio/renderers/renderer.h \
     streaming/audio/renderers/sdl.h \
     gui/computermodel.h \
@@ -411,13 +439,22 @@ win32:!winrt {
 macx {
     message(VideoToolbox renderer selected)
 
+    LIBS += -framework Security
+
     SOURCES += \
+        streaming/menu/notchlayer_mac.mm \
+        streaming/relay/macmedia_mac.mm \
         streaming/video/ffmpeg-renderers/vt_base.mm \
         streaming/video/ffmpeg-renderers/vt_avsamplelayer.mm \
-        streaming/video/ffmpeg-renderers/vt_metal.mm
+        streaming/video/ffmpeg-renderers/vt_metal.mm \
+        streaming/video/videodemo.cpp
 
     HEADERS += \
-        streaming/video/ffmpeg-renderers/vt.h
+        streaming/video/ffmpeg-renderers/vt.h \
+        streaming/video/videodemo.h
+}
+!macx {
+    SOURCES += streaming/menu/notchlayer_none.cpp streaming/relay/macmedia_none.cpp
 }
 discord-rpc {
     message(Discord integration enabled)
@@ -573,13 +610,16 @@ macx {
 
     QMAKE_INFO_PLIST = $$OUT_PWD/Info.plist
 
-    APP_BUNDLE_RESOURCES.files = moonlight.icns
+    APP_BUNDLE_RESOURCES.files = blackglass.icns
     APP_BUNDLE_RESOURCES.path = Contents/Resources
+
+    APP_BUNDLE_LANGUAGES.files = $$files($$PWD/macos/*.lproj)
+    APP_BUNDLE_LANGUAGES.path = Contents/Resources
 
     APP_BUNDLE_PLIST.files = $$OUT_PWD/Info.plist
     APP_BUNDLE_PLIST.path = Contents
 
-    QMAKE_BUNDLE_DATA += APP_BUNDLE_RESOURCES APP_BUNDLE_PLIST
+    QMAKE_BUNDLE_DATA += APP_BUNDLE_RESOURCES APP_BUNDLE_LANGUAGES APP_BUNDLE_PLIST
 
     !disable-prebuilts {
         APP_BUNDLE_FRAMEWORKS.files = $$files(../libs/mac/Frameworks/*.framework, true) $$files(../libs/mac/lib/*.dylib, true)

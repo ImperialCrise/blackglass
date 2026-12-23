@@ -4,9 +4,13 @@
 #include "backend/computermanager.h"
 
 #include "SDL_compat.h"
+#include "macshortcuts.h"
 
 #include <QSet>
 #include <QStringList>
+
+#include <functional>
+#include <initializer_list>
 
 struct GamepadState {
     SDL_GameController* controller;
@@ -86,6 +90,7 @@ struct DualSenseOutputReport{
 #define GAMEPAD_HAPTIC_SIMPLE_LOWFREQ_MOTOR_WEIGHT 0.8
 
 #define SDL_CODE_MOUSE_EMULATION_TICK 200
+#define SDL_CODE_MAC_BRIDGE 201
 
 class SdlInputHandler
 {
@@ -162,6 +167,26 @@ public:
 
     void updatePointerRegionLock();
 
+    // Used by the notch menu
+    bool isAbsoluteMouseMode() const { return m_AbsoluteMouseMode; }
+    void setAbsoluteMouseMode(bool absolute);
+    bool wantsSystemKeys() const { return m_CaptureSystemKeysMode != StreamingPreferences::CSK_OFF; }
+    void setWantsSystemKeys(bool wanted);
+    void tapKeys(std::initializer_list<short> keyCodes);
+    void pasteClipboardText() { performSpecialKeyCombo(KeyComboPasteText); }
+
+    // Cursor drawn by the Mac, so without the video delay (RelayLink::Cursor values).
+    // -1: it is in the video.
+    void setLocalCursor(int shape);
+
+    // The picture slid down by this many points, to clear the notch
+    void setPictureOffset(int points, bool settled);
+    // In game mode, sends the mouse this way instead of through Sunshine; nullptr to go back to Sunshine
+    using UsbMouse = std::function<void(quint8 buttons, int x, int y, int wheel, int pan)>;
+    void setUsbMouse(const UsbMouse& send);
+    // Leaves Cmd+Shift+3, 4 and 5 to macOS
+    void setMacScreenshotKeys(bool enabled) { m_MacScreenshotKeys = enabled; }
+
     static
     QString getUnmappedGamepads();
 
@@ -199,6 +224,16 @@ private:
     void releasePendingMouseCapture();
 
     void performSpecialKeyCombo(KeyCombo combo);
+
+    void updateMacScreenshotKeys(Uint16 modifiers);
+    void sendKeyEvent(const SDL_KeyboardEvent* event);
+
+    void applyLocalCursor();
+
+    bool usesUsbMouse() const { return m_UsbMouse && !m_AbsoluteMouseMode; }
+    void sendButton(int button, bool pressed);
+    void sendWheel(int amount, bool horizontal);
+    void releaseUsbButtons();
 
     static
     Uint32 longPressTimerCallback(Uint32 interval, void* param);
@@ -238,6 +273,15 @@ private:
     QStringList m_IgnoreDeviceGuids;
     StreamingPreferences::CaptureSysKeysMode m_CaptureSystemKeysMode;
     int m_MouseCursorCapturedVisibilityState;
+    int m_LocalCursor;
+    int m_PictureOffset = 0;
+    SDL_Cursor* m_LocalCursors[SDL_NUM_SYSTEM_CURSORS];
+    const bool m_UseMacShortcuts;
+    MacShortcuts m_MacShortcuts;
+    bool m_MacScreenshotKeys;
+    bool m_KeysLentToMac;
+    UsbMouse m_UsbMouse;
+    quint8 m_UsbButtons = 0;
 
     struct {
         KeyCombo keyCombo;

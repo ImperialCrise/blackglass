@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QMap>
 #include <QSemaphore>
 #include <QQuickWindow>
@@ -91,6 +92,9 @@ public:
     }
 };
 
+class NotchController;
+class SessionMenuHost;
+
 class Session : public QObject
 {
     Q_OBJECT
@@ -98,6 +102,7 @@ class Session : public QObject
     friend class SdlInputHandler;
     friend class DeferredSessionCleanupTask;
     friend class AsyncConnectionStartThread;
+    friend class SessionMenuHost;
 
 public:
     explicit Session(QSharedPointer<NvComputer> computer, NvApp& app, StreamingPreferences *preferences = nullptr);
@@ -107,6 +112,18 @@ public:
     Q_INVOKABLE void start();
     Q_INVOKABLE void interrupt();
     Q_PROPERTY(QStringList launchWarnings MEMBER m_LaunchWarnings NOTIFY launchWarningsChanged);
+
+    // True if the network dropped: the same session can be reopened
+    Q_PROPERTY(bool connectionLost READ isConnectionLost)
+    bool isConnectionLost() const { return m_ConnectionLost; }
+
+    // Identical session, which treats a startup failure as a new outage
+    Session* createSuccessor();
+
+    QSharedPointer<NvComputer> computer() const { return m_Computer; }
+
+    // The connection held long enough not to be a false start
+    bool ranWell() const { return m_StreamingTime.isValid() && m_StreamingTime.elapsed() > 30000; }
 
     static
     void getDecoderInfo(SDL_Window* window,
@@ -260,6 +277,9 @@ private:
     QQuickWindow* m_QtWindow;
     bool m_UnexpectedTermination;
     int m_TerminationErrorCode;
+    bool m_ConnectionLost;
+    bool m_IsReconnection;
+    QElapsedTimer m_StreamingTime;
     SdlInputHandler* m_InputHandler;
     int m_MouseEmulationRefCount;
     int m_FlushingWindowEventsRef;

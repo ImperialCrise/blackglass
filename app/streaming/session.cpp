@@ -1,6 +1,11 @@
 #include "session.h"
+#include "settings/phrases.h"
 #include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
+#include "streaming/menu/notchcontroller.h"
+#include "streaming/relay/macbridge.h"
+#include "streaming/displaymode.h"
+#include "backend/identitymanager.h"
 #include "backend/richpresencemanager.h"
 
 #include <Limelight.h>
@@ -43,6 +48,7 @@
 #include <QCursor>
 #include <QScreen>
 
+#include <memory>
 #include <math.h>
 #include <stdarg.h>
 #include <string.h>
@@ -97,7 +103,9 @@ void Session::clStageFailed(int stage, int errorCode)
 {
     // Perform the port test now, while we're on the async connection thread and not blocking the UI.
     unsigned int portFlags = LiGetPortFlagsFromStage(stage);
-    s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
+    if (!s_ActiveSession->m_IsReconnection) {
+        s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
+    }
 
     char failingPorts[128];
     LiStringifyPortFlags(portFlags, ", ", failingPorts, sizeof(failingPorts));
@@ -131,6 +139,7 @@ void Session::handleConnectionTerminated(int errorCode)
     case ML_ERROR_NO_VIDEO_TRAFFIC:
     {
         m_UnexpectedTermination = true;
+        m_ConnectionLost = m_IsReconnection;
 
         unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
         char ports[128];
@@ -143,6 +152,7 @@ void Session::handleConnectionTerminated(int errorCode)
 
     case ML_ERROR_NO_VIDEO_FRAME:
         m_UnexpectedTermination = true;
+        m_ConnectionLost = m_IsReconnection;
         emit displayLaunchError(tr("Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection."));
         break;
 
@@ -164,6 +174,9 @@ void Session::handleConnectionTerminated(int errorCode)
 
         // We'll assume large errors are hex values
         bool hexError = errorCode < -1000 || errorCode > 1000;
+
+        // Small codes come from the network, large ones from the PC itself
+        m_ConnectionLost = !hexError;
         emit displayLaunchError(tr("Connection terminated") + "\n\n" +
                                 tr("Error code: %1").arg(hexError ? QString::asprintf("%08x", (unsigned int)errorCode) :
                                                                     QString::number(errorCode)));
@@ -596,6 +609,8 @@ Session::Session(QSharedPointer<NvComputer> computer, NvApp& app, StreamingPrefe
       m_QtWindow(nullptr),
       m_UnexpectedTermination(true), // Failure prior to streaming is unexpected
       m_TerminationErrorCode(0),
+      m_ConnectionLost(false),
+      m_IsReconnection(false),
       m_InputHandler(nullptr),
       m_MouseEmulationRefCount(0),
       m_FlushingWindowEventsRef(0),
@@ -615,6 +630,14 @@ Session::~Session()
     // Use Session::exec() or DeferredSessionCleanupTask instead.
 
     SDL_DestroyMutex(m_DecoderLock);
+}
+
+Session* Session::createSuccessor()
+{
+    Session* next = new Session(m_Computer, m_App, m_Preferences);
+    next->m_IsFullScreen = m_IsFullScreen;
+    next->m_IsReconnection = true;
+    return next;
 }
 
 bool Session::initialize(QQuickWindow* qtWindow)
@@ -1314,7 +1337,7 @@ private:
         // LiStartConnection() and LiStopConnection().
         SDL_assert(m_Session->m_VideoDecoder == nullptr);
 
-        unsigned int portFlags = m_Session->m_TerminationErrorCode != 0 ?
+        unsigned int portFlags = m_Session->m_TerminationErrorCode != 0 && !m_Session->m_ConnectionLost ?
                     LiGetPortFlagsFromTerminationErrorCode(m_Session->m_TerminationErrorCode) : 0;
         if (portFlags != 0) {
             // Finish cleanup of the connection state before running the port test
@@ -1646,6 +1669,149 @@ void Session::notifyMouseEmulationMode(bool enabled)
     }
 }
 
+// Applies to the session what is chosen in the notch menu
+class SessionMenuHost : public NotchHost
+{
+public:
+    SessionMenuHost(Session* session, MacBridge* bridge) : m_Session(session), m_Bridge(bridge) {}
+
+    void menuOpened() override
+    {
+        SdlInputHandler* input = m_Session->m_InputHandler;
+        if (input->isSystemKeyCaptureActive()) {
+            // Neutral key, so that releasing the Windows key does not open Start
+            input->tapKeys({0xE8});
+        }
+        input->raiseAllKeys();
+
+        m_WasCaptured = input->isCaptureActive();
+        bool hadNoCursor = SDL_GetRelativeMouseMode();
+        input->setCaptureActive(false);
+        if (hadNoCursor) {
+            int width;
+            SDL_GetWindowSize(m_Session->m_Window, &width, nullptr);
+            SDL_WarpMouseInWindow(m_Session->m_Window, width / 2, NotchMenu::CANVAS_HEIGHT / 3);
+        }
+    }
+
+    void menuClosed() override
+    {
+        if (m_WasCaptured) {
+            m_Session->m_InputHandler->setCaptureActive(true);
+        }
+    }
+
+    NotchMenu::Status menuStatus() override
+    {
+        NotchMenu::Status status;
+        status.title = m_Session->m_Computer->name;
+        status.detail = phrase("%1 × %2, %3 fps")
+                            .arg(m_Session->m_ActiveVideoWidth)
+                            .arg(m_Session->m_ActiveVideoHeight)
+                            .arg(m_Session->m_ActiveVideoFrameRate);
+        status.desktopMouse = m_Session->m_InputHandler->isAbsoluteMouseMode();
+        status.windowsKeyboard = m_Session->m_InputHandler->wantsSystemKeys();
+        status.stats = m_Session->m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug);
+        status.fullScreen = SDL_GetWindowFlags(m_Session->m_Window) & m_Session->m_FullScreenFlag;
+        status.island = m_Session->m_Preferences->notchIsland;
+        status.fps = IVideoDecoder::s_ShownFps;
+        status.targetFps = m_Session->m_ActiveVideoFrameRate;
+        status.lost = IVideoDecoder::s_LostPercent;
+        if (m_Bridge != nullptr) {
+            status.relay = m_Bridge->isConnected();
+            status.mic = m_Bridge->usesMic();
+            status.camera = m_Bridge->usesCamera();
+            status.screenshots = m_Bridge->sendsScreenshots();
+            status.micLive = m_Bridge->isMicLive();
+            status.cameraLive = m_Bridge->isCameraLive();
+            status.usbMouse = m_Bridge->hasUsbMouse();
+        }
+        return status;
+    }
+
+    bool isDesktopMode() override
+    {
+        return m_Session->m_InputHandler->isAbsoluteMouseMode();
+    }
+
+    void pictureMoved(int points, bool settled) override
+    {
+        m_Session->m_InputHandler->setPictureOffset(points, settled);
+    }
+
+    void questionAnswered(bool allowed) override
+    {
+        if (m_Bridge != nullptr) {
+            m_Bridge->answer(allowed);
+        }
+    }
+
+    int menuLatency() override
+    {
+        uint32_t rtt, variance;
+        return LiGetEstimatedRttInfo(&rtt, &variance) ? (int)rtt : -1;
+    }
+
+    void menuAction(NotchMenu::Action action) override
+    {
+        const short win = 0x5B, shift = 0xA0, ctrl = 0xA2, tab = 0x09, escape = 0x1B;
+        SdlInputHandler* input = m_Session->m_InputHandler;
+
+        switch (action) {
+        case NotchMenu::Action::MouseDesktop: input->setAbsoluteMouseMode(true); break;
+        case NotchMenu::Action::MouseGame: input->setAbsoluteMouseMode(false); break;
+        case NotchMenu::Action::ToggleKeyboard: input->setWantsSystemKeys(!input->wantsSystemKeys()); break;
+        case NotchMenu::Action::ToggleStats:
+            m_Session->m_OverlayManager.setOverlayState(Overlay::OverlayDebug,
+                                                        !m_Session->m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug));
+            break;
+        case NotchMenu::Action::StartMenu: input->tapKeys({win}); break;
+        case NotchMenu::Action::ShowDesktop: input->tapKeys({win, 'D'}); break;
+        case NotchMenu::Action::TaskView: input->tapKeys({win, tab}); break;
+        case NotchMenu::Action::TaskManager: input->tapKeys({ctrl, shift, escape}); break;
+        case NotchMenu::Action::Snip: input->tapKeys({win, shift, 'S'}); break;
+        case NotchMenu::Action::PasteText: input->pasteClipboardText(); break;
+        case NotchMenu::Action::ToggleFullScreen: m_Session->toggleFullscreen(); break;
+        case NotchMenu::Action::ToggleIsland:
+            m_Session->m_Preferences->notchIsland = !m_Session->m_Preferences->notchIsland;
+            m_Session->m_Preferences->save();
+            break;
+        case NotchMenu::Action::Quit: {
+            SDL_Event event = {};
+            event.type = SDL_QUIT;
+            event.quit.timestamp = SDL_GetTicks();
+            SDL_PushEvent(&event);
+            break;
+        }
+        case NotchMenu::Action::ToggleMic: m_Bridge->setMic(!m_Bridge->usesMic()); break;
+        case NotchMenu::Action::ToggleCamera: m_Bridge->setCamera(!m_Bridge->usesCamera()); break;
+        case NotchMenu::Action::ToggleScreenshots: m_Bridge->setScreenshots(!m_Bridge->sendsScreenshots()); break;
+        case NotchMenu::Action::SendFile: {
+            bool captured = input->isCaptureActive();
+            input->setCaptureActive(false);
+            MacMedia::chooseFiles(m_Session->m_Window, [this, input, captured](const QStringList& paths) {
+                for (const QString& path : paths) {
+                    m_Bridge->sendFile(path);
+                }
+                if (captured) {
+                    input->setCaptureActive(true);
+                }
+            });
+            break;
+        }
+        case NotchMenu::Action::More:
+        case NotchMenu::Action::Allow:
+        case NotchMenu::Action::NotNow:
+        case NotchMenu::Action::None: break;
+        }
+    }
+
+private:
+    Session* m_Session;
+    MacBridge* m_Bridge;
+    bool m_WasCaptured = false;
+};
+
 class AsyncConnectionStartThread : public QThread
 {
 public:
@@ -1915,6 +2081,7 @@ void Session::exec()
 {
     // If the connection failed, clean up and abort the connection.
     if (!m_AsyncConnectionSuccess) {
+        m_ConnectionLost = m_IsReconnection;
         dispatchDeferredCleanup();
         return;
     }
@@ -2028,6 +2195,12 @@ void Session::exec()
     }
 #endif
 
+    // One picture dot = one pixel, for the duration of the connection
+    std::unique_ptr<PixelPerfectDisplay> pixelPerfect;
+    if (m_IsFullScreen) {
+        pixelPerfect = std::make_unique<PixelPerfectDisplay>(m_Window, m_ActiveVideoWidth, m_ActiveVideoHeight);
+    }
+
     // Update the window display mode based on our current monitor
     // for if/when we enter full-screen mode.
     updateOptimalWindowDisplayMode();
@@ -2079,6 +2252,7 @@ void Session::exec()
     // unless it comes from the connection termination callback where
     // (m_UnexpectedTermination is set back to true).
     m_UnexpectedTermination = false;
+    m_StreamingTime.start();
 
     // Start rich presence to indicate we're in game
     RichPresenceManager presence(*m_Preferences, m_App.name);
@@ -2089,10 +2263,44 @@ void Session::exec()
     // Switch to async logging mode when we enter the SDL loop
     StreamUtils::enterAsyncLoggingMode();
 
+    std::unique_ptr<MacBridge> bridge;
+    if (MacMedia::isSupported()) {
+        RelayLink::Identity identity;
+        identity.pc = m_Computer->serverCert;
+        identity.mac = QSslCertificate(IdentityManager::get()->getCertificate());
+        identity.macKey = QSslKey(IdentityManager::get()->getPrivateKey(), QSsl::Rsa);
+        bridge = std::make_unique<MacBridge>(m_Computer->activeAddress.address(), identity, m_InputHandler,
+                                             MacBridge::Options {m_Preferences->usbMouse, m_Preferences->sharedClipboard, m_Preferences->autoGameMode});
+    }
+
+    SessionMenuHost menuHost(this, bridge.get());
+    IVideoDecoder::s_ShownFps = -1;
+    IVideoDecoder::s_LostPercent = 0;
+    std::unique_ptr<NotchController> menu;
+    if (NotchLayer::isSupported()) {
+        menu = std::make_unique<NotchController>(m_Window, &menuHost);
+    }
+
     // Hijack this thread to be the SDL main thread. We have to do this
     // because we want to suspend all Qt processing until the stream is over.
     SDL_Event event;
     for (;;) {
+        if (bridge) {
+            bridge->tick();
+        }
+        if (menu) {
+            if (bridge) {
+                QString notice = bridge->takeNotice();
+                if (!notice.isEmpty()) {
+                    menu->announce(notice);
+                }
+                const MacBridge::Question question = bridge->question();
+                menu->ask({question.text, question.mic, question.camera});
+                menu->setRoomWanted(bridge->wantsRoom());
+            }
+            menu->tick();
+        }
+
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
         // SDL 2.0.18 has a proper wait event implementation that uses platform
         // support to block on events rather than polling on Windows, macOS, X11,
@@ -2103,7 +2311,7 @@ void Session::exec()
         // NB: This behavior was introduced in SDL 2.0.16, but had a few critical
         // issues that could cause indefinite timeouts, delayed joystick detection,
         // and other problems.
-        if (!SDL_WaitEventTimeout(&event, 1000)) {
+        if (!SDL_WaitEventTimeout(&event, menu ? menu->waitTimeout(1000) : 1000)) {
             presence.runCallbacks();
             continue;
         }
@@ -2124,6 +2332,10 @@ void Session::exec()
             continue;
         }
 #endif
+        if (menu && menu->handleEvent(event)) {
+            continue;
+        }
+
         switch (event.type) {
         case SDL_QUIT:
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
@@ -2167,6 +2379,12 @@ void Session::exec()
             case SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS:
                 m_InputHandler->setAdaptiveTriggers((uint16_t)(uintptr_t)event.user.data1,
                                                     (DualSenseOutputReport *)event.user.data2);
+                break;
+            case SDL_CODE_MAC_BRIDGE:
+                // bridge->tick() handles it on the next round
+                if (menu) {
+                    menu->refresh();
+                }
                 break;
             case SDL_CODE_MOUSE_EMULATION_TICK:
                 m_InputHandler->handleMouseEmulationTick((int)(uintptr_t)event.user.data1);
@@ -2431,6 +2649,12 @@ void Session::exec()
         case SDL_FINGERUP:
             m_InputHandler->handleTouchFingerEvent(&event.tfinger);
             break;
+        case SDL_DROPFILE:
+            if (bridge) {
+                bridge->sendFile(QString::fromUtf8(event.drop.file));
+            }
+            SDL_free(event.drop.file);
+            break;
         case SDL_DISPLAYEVENT:
             switch (event.display.event) {
             case SDL_DISPLAYEVENT_CONNECTED:
@@ -2443,6 +2667,10 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
+    menu.reset();
+    bridge.reset();
+    pixelPerfect.reset();
+
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
 
@@ -2486,6 +2714,11 @@ DispatchDeferredCleanup:
 
     if (iconSurface != nullptr) {
         SDL_FreeSurface(iconSurface);
+    }
+
+    // A reconnection resumes the display as it was, even if changed along the way
+    if (m_FullScreenFlag != 0) {
+        m_IsFullScreen = SDL_GetWindowFlags(m_Window) & m_FullScreenFlag;
     }
 
     dispatchDeferredCleanup();

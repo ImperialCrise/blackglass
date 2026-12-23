@@ -22,6 +22,11 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
       m_KeyboardCaptureActive(false),
       m_CaptureSystemKeysMode(prefs.captureSysKeysMode),
       m_MouseCursorCapturedVisibilityState(SDL_DISABLE),
+      m_LocalCursor(-1),
+      m_LocalCursors{},
+      m_UseMacShortcuts(prefs.macShortcuts),
+      m_MacScreenshotKeys(false),
+      m_KeysLentToMac(false),
       m_LongPressTimer(0),
       m_StreamWidth(streamWidth),
       m_StreamHeight(streamHeight),
@@ -232,6 +237,10 @@ SdlInputHandler::~SdlInputHandler()
         }
     }
 
+    for (SDL_Cursor* cursor : m_LocalCursors) {
+        SDL_FreeCursor(cursor);
+    }
+
     SDL_RemoveTimer(m_LongPressTimer);
     SDL_RemoveTimer(m_LeftButtonReleaseTimer);
     SDL_RemoveTimer(m_RightButtonReleaseTimer);
@@ -286,6 +295,9 @@ void SdlInputHandler::notifyFocusLost()
 
 void SdlInputHandler::notifyFocusGained()
 {
+    if (m_KeysLentToMac) {
+        updateKeyboardGrabState();
+    }
 }
 
 bool SdlInputHandler::isCaptureActive()
@@ -320,6 +332,7 @@ void SdlInputHandler::updateKeyboardGrabState()
 #endif
 
     m_KeyboardCaptureActive = shouldGrab;
+    m_KeysLentToMac = false;
 }
 
 bool SdlInputHandler::isSystemKeyCaptureActive()
@@ -357,6 +370,7 @@ void SdlInputHandler::setCaptureActive(bool active)
             // Relative mouse mode didn't work or was disabled, so we'll just hide the cursor
             SDL_ShowCursor(m_MouseCursorCapturedVisibilityState);
             m_FakeMouseCaptureActive = true;
+            applyLocalCursor();
         }
 
         // Synchronize the client and host cursor when activating absolute capture
@@ -391,11 +405,15 @@ void SdlInputHandler::setCaptureActive(bool active)
         }
     }
     else {
+        releaseUsbButtons();
         releasePendingMouseCapture();
         m_MouseWasInVideoRegion = false;
 
         if (m_FakeMouseCaptureActive) {
             // Display the cursor again
+            if (m_LocalCursor >= 0) {
+                SDL_SetCursor(SDL_GetDefaultCursor());
+            }
             SDL_ShowCursor(SDL_ENABLE);
             m_FakeMouseCaptureActive = false;
         }

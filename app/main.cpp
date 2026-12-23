@@ -63,8 +63,16 @@
 #include "gui/appmodel.h"
 #include "backend/autoupdatechecker.h"
 #include "backend/computermanager.h"
+#include "settings/formername.h"
+#include "backend/freeboxwaker.h"
+#include "backend/linkwaker.h"
 #include "backend/systemproperties.h"
 #include "streaming/session.h"
+#include "streaming/reconnector.h"
+#include "streaming/menu/notchdemo.h"
+#ifdef Q_OS_DARWIN
+#include "streaming/video/videodemo.h"
+#endif
 #include "settings/streamingpreferences.h"
 #include "gui/sdlgamepadkeynavigation.h"
 
@@ -472,9 +480,9 @@ int main(int argc, char *argv[])
     // Set these here to allow us to use the default QSettings constructor.
     // These also ensure that our cache directory is named correctly. As such,
     // it is critical that these be called before Path::initialize().
-    QCoreApplication::setOrganizationName("Moonlight Game Streaming Project");
-    QCoreApplication::setOrganizationDomain("moonlight-stream.com");
-    QCoreApplication::setApplicationName("Moonlight");
+    QCoreApplication::setOrganizationName("Blackglass");
+    QCoreApplication::setOrganizationDomain("blackglass.imperialcrise.github.io");
+    QCoreApplication::setApplicationName("Blackglass");
 
     if (QFile(QDir::currentPath() + "/portable.dat").exists()) {
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -485,6 +493,8 @@ int main(int argc, char *argv[])
         Path::initialize(true);
     }
     else {
+        adoptFormerName();
+
         // Initialize paths for standard installation
         Path::initialize(false);
     }
@@ -818,6 +828,21 @@ int main(int argc, char *argv[])
     // the user to enable a system accessibility setting. Other platforms already
     // default to this behavior.
     app.styleHints()->setTabFocusBehavior(Qt::TabFocusAllControls);
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    // The interface is always dark: the title bar and system windows must follow
+    app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+#endif
+#endif
+
+    // Shows the notch menu without connecting to a PC
+    if (qEnvironmentVariableIsSet("BLACKGLASS_MENU_DEMO")) {
+        return runNotchDemo();
+    }
+#ifdef Q_OS_DARWIN
+    if (qEnvironmentVariableIsSet("BLACKGLASS_VIDEO_DEMO")) {
+        return runVideoDemo();
+    }
 #endif
 
 #ifdef Q_OS_UNIX
@@ -985,6 +1010,7 @@ int main(int argc, char *argv[])
     qmlRegisterType<ComputerModel>("ComputerModel", 1, 0, "ComputerModel");
     qmlRegisterType<AppModel>("AppModel", 1, 0, "AppModel");
     qmlRegisterUncreatableType<Session>("Session", 1, 0, "Session", "Session cannot be created from QML");
+    qmlRegisterType<Reconnector>("Reconnector", 1, 0, "Reconnector");
     qmlRegisterSingletonType<ComputerManager>("ComputerManager", 1, 0,
                                               "ComputerManager",
                                               [](QQmlEngine* qmlEngine, QJSEngine*) -> QObject* {
@@ -1010,6 +1036,15 @@ int main(int argc, char *argv[])
                                                    [](QQmlEngine* qmlEngine, QJSEngine*) -> QObject* {
                                                        return StreamingPreferences::get(qmlEngine);
                                                    });
+
+    qmlRegisterSingletonType<FreeboxWaker>("FreeboxWaker", 1, 0,
+                                           "FreeboxWaker",
+                                           [](QQmlEngine*, QJSEngine*) -> QObject* {
+                                               return new FreeboxWaker();
+                                           });
+
+    qmlRegisterSingletonType<LinkWaker>("LinkWaker", 1, 0, "LinkWaker",
+                                        [](QQmlEngine*, QJSEngine*) -> QObject* { return new LinkWaker(); });
 
     // Create the identity manager on the main thread
     IdentityManager::get();

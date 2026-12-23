@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- A slab of black glass, lit from its notch. See icon.sh -->
+  <defs>
+    <clipPath id="slab"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16211f"/><stop offset="0.45" stop-color="#0a0f0f"/><stop offset="1" stop-color="#040606"/>
+    </linearGradient>
+    <radialGradient id="spill" cx="512" cy="372" r="520" gradientUnits="userSpaceOnUse" gradientTransform="translate(512 372) scale(1 .86) translate(-512 -372)">
+      <stop offset="0" stop-color="#a9f2d8" stop-opacity=".62"/><stop offset=".3" stop-color="#57c9a2" stop-opacity=".3"/>
+      <stop offset=".65" stop-color="#2a8f70" stop-opacity=".09"/><stop offset="1" stop-color="#2a8f70" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sheen" x1="180" y1="860" x2="800" y2="330" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity=".02"/><stop offset="1" stop-color="#fff" stop-opacity=".13"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#dffaf0" stop-opacity=".55"/><stop offset=".35" stop-color="#a9f2d8" stop-opacity=".12"/><stop offset="1" stop-color="#a9f2d8" stop-opacity=".3"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1="100" x2="0" y2="378" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a9f2d8" stop-opacity=".12"/><stop offset=".55" stop-color="#a9f2d8" stop-opacity=".75"/><stop offset="1" stop-color="#a9f2d8"/>
+    </linearGradient>
+    <linearGradient id="hot" x1="372" y1="0" x2="652" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-80%" width="180%" height="260%"><feGaussianBlur stdDeviation="26"/></filter>
+  </defs>
+  <g clip-path="url(#slab)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#glass)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#spill)"/>
+    <path d="M100 924 L100 800 L800 100 L924 100 L924 330 L330 924 Z" fill="url(#sheen)"/>
+    <path d="M212 100 C268 100 290 122 290 178 V282 C290 342 326 378 386 378 H638 C698 378 734 342 734 282 V178 C734 122 756 100 812 100" fill="none" stroke="url(#line)" stroke-width="44" filter="url(#glow)"/>
+    <path d="M212 100 C268 100 290 122 290 178 V282 C290 342 326 378 386 378 H638 C698 378 734 342 734 282 V178 C734 122 756 100 812 100 Z" fill="#000"/>
+    <path d="M212 100 C268 100 290 122 290 178 V282 C290 342 326 378 386 378 H638 C698 378 734 342 734 282 V178 C734 122 756 100 812 100" fill="none" stroke="url(#line)" stroke-width="20"/>
+    <rect x="372" y="368" width="280" height="20" fill="url(#hot)"/>
+  </g>
+  <rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="url(#rim)" stroke-width="6"/>
+</svg>

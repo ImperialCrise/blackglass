@@ -248,6 +248,11 @@ public:
 
     void clientSideAttributeUpdated(QSharedPointer<NvComputer> computer);
 
+    // Queries the PC at this address and updates its state if it answers as itself. Blocking.
+    // Without a manager, the PC must have connected before.
+    static bool pollComputer(ComputerManager* manager, QSharedPointer<NvComputer> computer, QNetworkAccessManager* nam,
+                             NvAddress address, bool& changed);
+
 signals:
     void computerStateChanged(QSharedPointer<NvComputer> computer);
 
