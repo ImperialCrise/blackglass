@@ -250,7 +250,7 @@ int main(int argc, char** argv)
     }
 
     // How the PC is doing, then something wrong on the way
-    status.health = {23, 61, 64, 21.4, 61.4, "Ryzen 7 7700X", "GeForce RTX 4070"};
+    status.health = {23, 61, 64, 48.2, 256, "Threadripper 9980X", "GeForce RTX 5090"};
     status.hostMs = 3.1; status.decodeMs = 2.4;
     StreamFacts facts;
     facts.latency = 5; facts.fps = 60; facts.hostMs = 3.1; facts.decodeMs = 2.4;

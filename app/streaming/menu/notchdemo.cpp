@@ -163,10 +163,10 @@ static int savePictures(const QString& folder)
     status.health.processor = 23;
     status.health.graphics = 61;
     status.health.degrees = 64;
-    status.health.memory = 21;
-    status.health.memoryTotal = 61;
-    status.health.processorName = "Ryzen 7 7700X";
-    status.health.graphicsName = "GeForce RTX 4070";
+    status.health.memory = 48;
+    status.health.memoryTotal = 256;
+    status.health.processorName = "Threadripper 9980X";
+    status.health.graphicsName = "GeForce RTX 5090";
     status.hostMs = 3.1;
     status.decodeMs = 2.4;
     StreamFacts facts;
