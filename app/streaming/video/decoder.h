@@ -3,6 +3,7 @@
 #include <Limelight.h>
 #include "SDL_compat.h"
 #include "settings/streamingpreferences.h"
+#include "streaming/menu/diagnosis.h"
 
 #include <QSize>
 #include <atomic>
@@ -84,4 +85,18 @@ public:
     // Last elapsed second, for the notch menu. -1 while there is no measurement.
     static inline std::atomic<int> s_ShownFps {-1};
     static inline std::atomic<int> s_LostPercent {0};
+    // To find out what slows the picture down. In ms and in %, -1 while unknown.
+    static inline std::atomic<float> s_HostMs {-1}, s_DecodeMs {-1};
+    static inline std::atomic<float> s_LostOnTheWay {0}, s_LostOnTheMac {0};
+    static inline WifiPauses s_WifiPauses;
+    static void forgetFacts()
+    {
+        s_WifiPauses.clear();
+        s_ShownFps = -1;
+        s_LostPercent = 0;
+        s_HostMs = s_DecodeMs = -1;
+        s_LostOnTheWay = s_LostOnTheMac = 0;
+    }
+    // Set by each frame on screen: clear it to know when the next one comes
+    static inline std::atomic<bool> s_FrameShown {false};
 };

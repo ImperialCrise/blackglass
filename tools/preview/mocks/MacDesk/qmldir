@@ -1,0 +1,2 @@
+module MacDesk
+singleton MacDesk 1.0 MacDesk.qml

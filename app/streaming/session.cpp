@@ -1,10 +1,14 @@
+#include "streaming/input/macfunctionkeys.h"
 #include "session.h"
 #include "settings/phrases.h"
 #include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
+#include "streaming/input/trackpadgestures.h"
+#include "streaming/menu/miniwindow.h"
 #include "streaming/menu/notchcontroller.h"
 #include "streaming/relay/macbridge.h"
 #include "streaming/displaymode.h"
+#include "streaming/video/cliprecorder.h"
 #include "backend/identitymanager.h"
 #include "backend/richpresencemanager.h"
 
@@ -34,6 +38,10 @@
 #define SDL_CODE_GAMECONTROLLER_SET_CONTROLLER_LED 104
 #define SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS 105
 #define SDL_CODE_CONNECTION_TERMINATED 106
+#define SDL_CODE_STREAM_RESTARTED 107
+
+#define RESTART_TIMEOUT_MS 20000
+#define RESTART_REQUEST_TIMEOUT_MS 12000
 
 #include <openssl/rand.h>
 
@@ -93,6 +101,10 @@ static void drainPendingSessionEvents()
 
 void Session::clStageStarting(int stage)
 {
+    if (s_ActiveSession->m_Restarting) {
+        return; // the notch says what is going on
+    }
+
     // We know this is called on the same thread as LiStartConnection()
     // which happens to be the main thread, so it's cool to interact
     // with the GUI in these callbacks.
@@ -101,6 +113,11 @@ void Session::clStageStarting(int stage)
 
 void Session::clStageFailed(int stage, int errorCode)
 {
+    if (s_ActiveSession->m_Restarting) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Restart failed: %s, error %d", LiGetStageName(stage), errorCode);
+        return;
+    }
+
     // Perform the port test now, while we're on the async connection thread and not blocking the UI.
     unsigned int portFlags = LiGetPortFlagsFromStage(stage);
     if (!s_ActiveSession->m_IsReconnection) {
@@ -124,6 +141,7 @@ void Session::clConnectionTerminated(int errorCode)
     event.type = SDL_USEREVENT;
     event.user.code = SDL_CODE_CONNECTION_TERMINATED;
     event.user.data1 = reinterpret_cast<void*>(static_cast<intptr_t>(errorCode));
+    event.user.data2 = reinterpret_cast<void*>(static_cast<intptr_t>(s_ConnectionNumber.load()));
     SDL_PushEvent(&event);
 }
 
@@ -637,6 +655,7 @@ Session* Session::createSuccessor()
     Session* next = new Session(m_Computer, m_App, m_Preferences);
     next->m_IsFullScreen = m_IsFullScreen;
     next->m_IsReconnection = true;
+    next->m_SoundOff = m_SoundOff.load();
     return next;
 }
 
@@ -648,6 +667,11 @@ bool Session::initialize(QQuickWindow* qtWindow)
     // before probing video decoders or SDL audio.
     s_ActiveSessionSemaphore.acquire();
     s_ActiveSessionSemaphore.release();
+
+    m_Path = NetworkPath::to(m_Computer->activeAddress.address());
+    m_Away = m_Path.away && m_Preferences->lighterAway;
+    m_Picture = m_Preferences->picture(m_Away);
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Reached through %s, %s", qPrintable(m_Path.interface), m_Away ? "lighter picture" : "usual picture");
 
 #ifdef Q_OS_DARWIN
     if (qEnvironmentVariableIntValue("I_WANT_BUGGY_FULLSCREEN") == 0) {
@@ -662,13 +686,13 @@ bool Session::initialize(QQuickWindow* qtWindow)
             // Check if this display has a notch (safeArea != desktopMode)
             if (desktopMode.h != safeArea.h || desktopMode.w != safeArea.w) {
                 // Check if we're trying to stream at the full native resolution (including notch)
-                if (m_Preferences->width == desktopMode.w && m_Preferences->height == desktopMode.h) {
+                if (m_Picture.width == desktopMode.w && m_Picture.height == desktopMode.h) {
                     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                                 "Overriding default fullscreen mode for native fullscreen resolution");
                     shouldUseFullScreenSpaces = false;
                     break;
                 }
-                else if (m_Preferences->width == safeArea.w && m_Preferences->height == safeArea.h) {
+                else if (m_Picture.width == safeArea.w && m_Picture.height == safeArea.h) {
                     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                                 "Overriding default fullscreen mode for native safe area resolution");
                     shouldUseFullScreenSpaces = true;
@@ -707,8 +731,8 @@ bool Session::initialize(QQuickWindow* qtWindow)
     SDL_StopTextInput();
 
     LiInitializeStreamConfiguration(&m_StreamConfig);
-    m_StreamConfig.width = m_Preferences->width;
-    m_StreamConfig.height = m_Preferences->height;
+    m_StreamConfig.width = m_Picture.width;
+    m_StreamConfig.height = m_Picture.height;
 
     int x, y, width, height;
     getWindowDimensions(m_StreamConfig.width, m_StreamConfig.height, false, x, y, width, height);
@@ -731,8 +755,8 @@ bool Session::initialize(QQuickWindow* qtWindow)
     LiInitializeVideoCallbacks(&m_VideoCallbacks);
     m_VideoCallbacks.setup = drSetup;
 
-    m_StreamConfig.fps = m_Preferences->fps;
-    m_StreamConfig.bitrate = m_Preferences->bitrateKbps;
+    m_StreamConfig.fps = m_Picture.fps;
+    m_StreamConfig.bitrate = m_Picture.bitrateKbps;
 
 #ifndef STEAM_LINK
     // Opt-in to all encryption features if we detect that the platform
@@ -807,7 +831,7 @@ bool Session::initialize(QQuickWindow* qtWindow)
 
         auto hevcDA = getDecoderAvailability(testWindow,
                                              m_Preferences->videoDecoderSelection,
-                                             m_Preferences->enableYUV444 ?
+                                             m_Picture.sharpText ?
                                                  (m_Preferences->enableHdr ? VIDEO_FORMAT_H265_REXT10_444 : VIDEO_FORMAT_H265_REXT8_444) :
                                                  (m_Preferences->enableHdr ? VIDEO_FORMAT_H265_MAIN10 : VIDEO_FORMAT_H265),
                                              m_StreamConfig.width,
@@ -820,7 +844,7 @@ bool Session::initialize(QQuickWindow* qtWindow)
             // Check if we have 10-bit AV1 support
             auto av1DA = getDecoderAvailability(testWindow,
                                                 m_Preferences->videoDecoderSelection,
-                                                m_Preferences->enableYUV444 ? VIDEO_FORMAT_AV1_HIGH10_444 : VIDEO_FORMAT_AV1_MAIN10,
+                                                m_Picture.sharpText ? VIDEO_FORMAT_AV1_HIGH10_444 : VIDEO_FORMAT_AV1_MAIN10,
                                                 m_StreamConfig.width,
                                                 m_StreamConfig.height,
                                                 m_StreamConfig.fps);
@@ -833,7 +857,7 @@ bool Session::initialize(QQuickWindow* qtWindow)
                 SDL_assert(!(m_SupportedVideoFormats & VIDEO_FORMAT_MASK_10BIT));
                 hevcDA = getDecoderAvailability(testWindow,
                                                 m_Preferences->videoDecoderSelection,
-                                                m_Preferences->enableYUV444 ? VIDEO_FORMAT_H265_REXT8_444 : VIDEO_FORMAT_H265,
+                                                m_Picture.sharpText ? VIDEO_FORMAT_H265_REXT8_444 : VIDEO_FORMAT_H265,
                                                 m_StreamConfig.width,
                                                 m_StreamConfig.height,
                                                 m_StreamConfig.fps);
@@ -879,7 +903,7 @@ bool Session::initialize(QQuickWindow* qtWindow)
         else if (!m_Preferences->enableHdr &&
                    getDecoderAvailability(testWindow,
                                           m_Preferences->videoDecoderSelection,
-                                          m_Preferences->enableYUV444 ? VIDEO_FORMAT_AV1_HIGH8_444 : VIDEO_FORMAT_AV1_MAIN8,
+                                          m_Picture.sharpText ? VIDEO_FORMAT_AV1_HIGH8_444 : VIDEO_FORMAT_AV1_MAIN8,
                                           m_StreamConfig.width,
                                           m_StreamConfig.height,
                                           m_StreamConfig.fps) != DecoderAvailability::Hardware) {
@@ -924,7 +948,7 @@ bool Session::initialize(QQuickWindow* qtWindow)
     // if we can avoid it.
 
     // Mask off YUV 4:4:4 codecs if the option is not enabled
-    if (!m_Preferences->enableYUV444) {
+    if (!m_Picture.sharpText) {
         m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_YUV444);
     }
     else {
@@ -1192,7 +1216,7 @@ bool Session::validateLaunch(SDL_Window* testWindow)
         }
     }
 
-    if (m_Preferences->enableYUV444) {
+    if (m_Picture.sharpText) {
         if (!(m_Computer->serverCodecModeSupport & SCM_MASK_YUV444)) {
             emitLaunchWarning(tr("Your host PC doesn't support YUV 4:4:4 streaming."));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_YUV444);
@@ -1343,6 +1367,7 @@ private:
             // Finish cleanup of the connection state before running the port test
             // so audio playback and background stream threads do not continue while
             // connectivity checks wait for network timeouts.
+            m_Session->waitForRestart();
             LiStopConnection();
 
             // Run the port test for unexpected terminations that have associated ports
@@ -1360,6 +1385,7 @@ private:
 
         // Finish cleanup of the connection state if we didn't already do so above
         if (portFlags == 0) {
+            m_Session->waitForRestart();
             LiStopConnection();
         }
 
@@ -1673,7 +1699,7 @@ void Session::notifyMouseEmulationMode(bool enabled)
 class SessionMenuHost : public NotchHost
 {
 public:
-    SessionMenuHost(Session* session, MacBridge* bridge) : m_Session(session), m_Bridge(bridge) {}
+    SessionMenuHost(Session* session, MacBridge* bridge, ClipRecorder* clips) : m_Session(session), m_Bridge(bridge), m_Clips(clips) {}
 
     void menuOpened() override
     {
@@ -1717,6 +1743,11 @@ public:
         status.fps = IVideoDecoder::s_ShownFps;
         status.targetFps = m_Session->m_ActiveVideoFrameRate;
         status.lost = IVideoDecoder::s_LostPercent;
+        status.tuning = m_Session->currentTuning();
+        status.canSharpText = m_Session->m_Computer->serverCodecModeSupport & SCM_MASK_YUV444;
+        status.autoBitrate = m_Session->m_Picture.autoBitrate;
+        status.sound = !m_Session->m_SoundOff;
+        status.reverseScroll = m_Session->m_InputHandler->reversesScroll();
         if (m_Bridge != nullptr) {
             status.relay = m_Bridge->isConnected();
             status.mic = m_Bridge->usesMic();
@@ -1725,7 +1756,12 @@ public:
             status.micLive = m_Bridge->isMicLive();
             status.cameraLive = m_Bridge->isCameraLive();
             status.usbMouse = m_Bridge->hasUsbMouse();
+            status.health = m_Bridge->health();
         }
+        status.hostMs = IVideoDecoder::s_HostMs;
+        status.decodeMs = IVideoDecoder::s_DecodeMs;
+        status.verdict = diagnose(m_Session->m_Watch.recent());
+        status.canClip = m_Clips != nullptr && m_Clips->hasClip();
         return status;
     }
 
@@ -1739,6 +1775,61 @@ public:
         m_Session->m_InputHandler->setPictureOffset(points, settled);
     }
 
+    void healthWatched(bool watched) override
+    {
+        if (m_Bridge != nullptr) {
+            m_Bridge->watchHealth(watched);
+        }
+    }
+
+    void cardClicked(const NotchCard& card) override
+    {
+        m_Session->m_InputHandler->raiseAllKeys();
+        if (card.kind == NotchCard::Kind::AirDrop) {
+            MacMedia::openSettings(MacMedia::SettingsPane::AirDrop);
+        }
+        else {
+            MacMedia::showInFinder(card.path);
+        }
+    }
+
+    // The same as on a Windows trackpad: up shows every window, down hides them, sideways changes desktop
+    void swiped(SwipeReader::Swipe swipe)
+    {
+        using Swipe = SwipeReader::Swipe;
+        const short win = 0x5B, ctrl = 0xA2, tab = 0x09, left = 0x25, right = 0x27;
+        SdlInputHandler* input = m_Session->m_InputHandler;
+        switch (swipe) {
+        case Swipe::Up:
+            if (m_Seen == Seen::Desktop) {
+                input->tapKeys({win, 'D'}); // brings the windows back
+                m_Seen = Seen::Windows;
+            }
+            else if (m_Seen == Seen::Windows) {
+                input->tapKeys({win, tab});
+                m_Seen = Seen::Overview;
+            }
+            break;
+        case Swipe::Down:
+            if (m_Seen == Seen::Overview) {
+                input->tapKeys({win, tab});
+                m_Seen = Seen::Windows;
+            }
+            else if (m_Seen == Seen::Windows) {
+                input->tapKeys({win, 'D'});
+                m_Seen = Seen::Desktop;
+            }
+            break;
+        // The desktops follow the fingers
+        case Swipe::Left: input->tapKeys({ctrl, win, right}); break;
+        case Swipe::Right: input->tapKeys({ctrl, win, left}); break;
+        case Swipe::None: break;
+        }
+    }
+
+    // A click or a key may have chosen another window
+    void usedOtherwise() { m_Seen = Seen::Windows; }
+
     void questionAnswered(bool allowed) override
     {
         if (m_Bridge != nullptr) {
@@ -1746,8 +1837,20 @@ public:
         }
     }
 
+    void applyTuning(const NotchMenu::Tuning& tuning) override
+    {
+        // Session::exec() takes it from there
+        m_Session->m_RequestedTuning = tuning;
+        m_Session->m_TuningRequested = true;
+    }
+
+    int advisedBitrate(const NotchMenu::Tuning& tuning) override { return m_Session->advisedBitrate(tuning); }
+
     int menuLatency() override
     {
+        if (m_Session->m_Restarting) {
+            return -1;
+        }
         uint32_t rtt, variance;
         return LiGetEstimatedRttInfo(&rtt, &variance) ? (int)rtt : -1;
     }
@@ -1776,6 +1879,13 @@ public:
             m_Session->m_Preferences->notchIsland = !m_Session->m_Preferences->notchIsland;
             m_Session->m_Preferences->save();
             break;
+        case NotchMenu::Action::ToggleSound: m_Session->m_SoundOff = !m_Session->m_SoundOff; break;
+        case NotchMenu::Action::ToggleScroll:
+            m_Session->m_Preferences->reverseScrollDirection = !input->reversesScroll();
+            input->setReverseScroll(m_Session->m_Preferences->reverseScrollDirection);
+            emit m_Session->m_Preferences->reverseScrollDirectionChanged();
+            m_Session->m_Preferences->save();
+            break;
         case NotchMenu::Action::Quit: {
             SDL_Event event = {};
             event.type = SDL_QUIT;
@@ -1783,6 +1893,24 @@ public:
             SDL_PushEvent(&event);
             break;
         }
+        case NotchMenu::Action::PreviousTrack: m_Bridge->orderMusic(MacBridge::Player::Previous); break;
+        case NotchMenu::Action::PlayPause: m_Bridge->orderMusic(MacBridge::Player::Toggle); break;
+        case NotchMenu::Action::NextTrack: m_Bridge->orderMusic(MacBridge::Player::Next); break;
+        case NotchMenu::Action::FixIt:
+            MacMedia::openSettings(diagnose(m_Session->m_Watch.recent()).fix == Verdict::Fix::AirDropSettings ? MacMedia::SettingsPane::AirDrop
+                                                                                                             : MacMedia::SettingsPane::Battery);
+            break;
+        case NotchMenu::Action::MiniWindow: m_Session->m_MiniRequested = true; break;
+        case NotchMenu::Action::SaveClip:
+            m_Clips->save([bridge = m_Bridge](const QString& path, const QImage& picture) {
+                if (path.isEmpty()) {
+                    bridge->tell(phrase("The clip could not be saved"));
+                }
+                else {
+                    bridge->showCard({NotchCard::Kind::Clip, {}, phrase("Clip saved"), phrase("In Movies, folder Blackglass. Click to show it"), picture, path});
+                }
+            });
+            break;
         case NotchMenu::Action::ToggleMic: m_Bridge->setMic(!m_Bridge->usesMic()); break;
         case NotchMenu::Action::ToggleCamera: m_Bridge->setCamera(!m_Bridge->usesCamera()); break;
         case NotchMenu::Action::ToggleScreenshots: m_Bridge->setScreenshots(!m_Bridge->sendsScreenshots()); break;
@@ -1799,17 +1927,16 @@ public:
             });
             break;
         }
-        case NotchMenu::Action::More:
-        case NotchMenu::Action::Allow:
-        case NotchMenu::Action::NotNow:
-        case NotchMenu::Action::None: break;
+        default: break; // the menu does the others itself
         }
     }
 
 private:
     Session* m_Session;
     MacBridge* m_Bridge;
+    ClipRecorder* m_Clips;
     bool m_WasCaptured = false;
+    enum class Seen { Windows, Overview, Desktop } m_Seen = Seen::Windows;
 };
 
 class AsyncConnectionStartThread : public QThread
@@ -1865,18 +1992,28 @@ bool Session::startConnectionAsync()
 
     try {
         NvHTTP http(m_Computer.data());
-        http.startApp(m_Computer->currentGameId != 0 ? "resume" : "launch",
+        // During a restart the application is open, even if the PC has not told us yet
+        http.startApp(m_Restarting || m_Computer->currentGameId != 0 ? "resume" : "launch",
                       m_Computer->isNvidiaServerSoftware,
                       m_App.id, &m_StreamConfig,
                       enableGameOptimizations,
                       m_Preferences->playAudioOnHost,
-                      m_InputHandler->getAttachedGamepadMask(),
+                      m_Restarting ? m_RestartGamepads : m_InputHandler->getAttachedGamepadMask(),
                       !m_Preferences->multiController,
-                      rtspSessionUrl);
+                      rtspSessionUrl,
+                      m_Restarting ? RESTART_REQUEST_TIMEOUT_MS : 0);
     } catch (const GfeHttpResponseException& e) {
+        if (m_Restarting) {
+            qWarning() << "Restart refused:" << e.toQString();
+            return false;
+        }
         emit displayLaunchError(tr("Host returned error: %1").arg(e.toQString()));
         return false;
     } catch (const QtNetworkReplyException& e) {
+        if (m_Restarting) {
+            qWarning() << "Restart failed:" << e.toQString();
+            return false;
+        }
         emit displayLaunchError(e.toQString());
         return false;
     }
@@ -1946,7 +2083,8 @@ bool Session::startConnectionAsync()
     // had if the host supported YUV444 (though obviously with 4:2:0 subsampling).
     // If the user has adjusted the bitrate from default, we'll assume they really wanted
     // that value and not second guess them.
-    if (m_Preferences->enableYUV444 &&
+    if (m_Picture.sharpText &&
+        !m_Restarting &&
         !(m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_YUV444) &&
         m_StreamConfig.bitrate == StreamingPreferences::getDefaultBitrate(m_StreamConfig.width,
                                                                           m_StreamConfig.height,
@@ -1958,8 +2096,13 @@ bool Session::startConnectionAsync()
                                                                          false);
     }
 
-    int err = LiStartConnection(&hostInfo, &m_StreamConfig, &k_ConnCallbacks,
-                                &m_VideoCallbacks, &m_AudioCallbacks,
+    // Copies: the library fills in what is missing, and would refuse its own additions the next time
+    // (see restartConnection() and tools/livechange)
+    CONNECTION_LISTENER_CALLBACKS connCallbacks = k_ConnCallbacks;
+    DECODER_RENDERER_CALLBACKS videoCallbacks = m_VideoCallbacks;
+    AUDIO_RENDERER_CALLBACKS audioCallbacks = m_AudioCallbacks;
+    int err = LiStartConnection(&hostInfo, &m_StreamConfig, &connCallbacks,
+                                &videoCallbacks, &audioCallbacks,
                                 NULL, 0, NULL, 0);
     if (err != 0) {
         // We already displayed an error dialog in the stage failure
@@ -1967,8 +2110,256 @@ bool Session::startConnectionAsync()
         return false;
     }
 
-    emit connectionStarted();
+    if (!m_Restarting) {
+        emit connectionStarted();
+    }
     return true;
+}
+
+class RestartThread : public QThread
+{
+public:
+    explicit RestartThread(Session* session) : m_Session(session) { setObjectName("Restart"); }
+    void run() override { m_Session->restartConnection(); }
+
+private:
+    Session* m_Session;
+};
+
+QSize Session::sizeOf(const NotchMenu::Tuning& tuning) const
+{
+    switch (tuning.size) {
+    case 0: return m_ExactSize;
+    case 1440: return QSize(2560, 1440);
+    case 1080: return QSize(1920, 1080);
+    default: return QSize(m_ActiveVideoWidth, m_ActiveVideoHeight);
+    }
+}
+
+NotchMenu::Tuning Session::currentTuning() const
+{
+    NotchMenu::Tuning tuning;
+    tuning.bitrate = qRound(m_StreamConfig.bitrate / 1000.0);
+    tuning.fps = m_ActiveVideoFrameRate;
+    tuning.sharpText = m_ActiveVideoFormat & VIDEO_FORMAT_MASK_YUV444;
+    const QSize active(m_ActiveVideoWidth, m_ActiveVideoHeight);
+    tuning.size = -1;
+    for (const int size : {1080, 1440, 0}) {
+        NotchMenu::Tuning known;
+        known.size = size;
+        if (sizeOf(known) == active) {
+            tuning.size = size;
+        }
+    }
+    return tuning;
+}
+
+int Session::advisedBitrate(const NotchMenu::Tuning& tuning) const
+{
+    const QSize size = sizeOf(tuning);
+    const int advised = StreamingPreferences::getDefaultBitrate(size.width(), size.height(), tuning.fps, tuning.sharpText);
+    return qBound(NotchMenu::MIN_BITRATE, (m_Away ? StreamingPreferences::lighterBitrate(advised) : advised) / 1000, NotchMenu::MAX_BITRATE);
+}
+
+bool Session::beginRestart(const NotchMenu::Tuning& tuning, NotchController* menu)
+{
+    const NotchMenu::Tuning now = currentTuning();
+    m_PictureOnTrial = true;
+    m_Picture.bitrateKbps = m_StreamConfig.bitrate = tuning.bitrate == now.bitrate ? m_StreamConfig.bitrate : tuning.bitrate * 1000;
+    m_Picture.autoBitrate = m_Picture.autoBitrate && tuning.bitrate == advisedBitrate(tuning);
+    if (tuning.fps != now.fps) {
+        m_Picture.fps = m_StreamConfig.fps = tuning.fps;
+    }
+    if (tuning.size != now.size) {
+        const QSize size = sizeOf(tuning);
+        m_Picture.matchDisplay = tuning.size == 0;
+        m_Picture.width = m_StreamConfig.width = size.width();
+        m_Picture.height = m_StreamConfig.height = size.height();
+    }
+    m_Picture.sharpText = tuning.sharpText;
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "New picture settings: %dx%d, %d fps, %d kbps, sharp text %d",
+                m_StreamConfig.width, m_StreamConfig.height, m_StreamConfig.fps, m_StreamConfig.bitrate, tuning.sharpText);
+
+    // Another codec has to be probed, and matching the pixels of the screen is decided as the window opens
+    if (tuning.sharpText != now.sharpText || (tuning.size == 0 && now.size != 0 && !m_StartedExact)) {
+        m_PictureOnTrial = false;
+        m_Preferences->setPicture(m_Picture, m_Away);
+        m_Preferences->save();
+        m_SettingsChanged = true;
+        m_ConnectionLost = true;
+        m_UnexpectedTermination = true; // keeps the applications open on the PC
+        return false;
+    }
+
+    // The keys must never be used twice
+    RAND_bytes(reinterpret_cast<unsigned char*>(m_StreamConfig.remoteInputAesKey), sizeof(m_StreamConfig.remoteInputAesKey));
+    RAND_bytes(reinterpret_cast<unsigned char*>(m_StreamConfig.remoteInputAesIv), 4);
+
+    m_InputHandler->raiseAllKeys();
+    m_RestartGamepads = m_InputHandler->getAttachedGamepadMask();
+    m_RestartStart = SDL_GetTicks();
+    m_AwaitingFrame = false;
+    m_Restarting = true;
+
+    menu->freezePicture();
+    SDL_LockMutex(m_DecoderLock);
+    delete m_VideoDecoder;
+    m_VideoDecoder = nullptr;
+    SDL_UnlockMutex(m_DecoderLock);
+    menu->holdPicture();
+
+    m_RestartThread = new RestartThread(this);
+    m_RestartThread->start();
+    return true;
+}
+
+void Session::restartConnection()
+{
+    LiStopConnection();
+    s_ConnectionNumber++;
+    m_AudioSampleCount = 0;
+
+    bool connected = false;
+    for (int attempt = 0; attempt < 2 && !connected && !m_RestartCancelled; attempt++) {
+        if (attempt > 0) {
+            QThread::msleep(1000); // the PC may still be closing the previous picture
+        }
+        connected = !m_RestartCancelled && startConnectionAsync();
+    }
+
+    SDL_Event event = {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_STREAM_RESTARTED;
+    event.user.data1 = reinterpret_cast<void*>(static_cast<intptr_t>(connected));
+    SDL_PushEvent(&event);
+}
+
+void Session::endRestart(NotchController* menu)
+{
+    waitForRestart();
+    m_Restarting = false;
+    m_AwaitingFrame = true;
+    IVideoDecoder::s_FrameShown = false;
+    IVideoDecoder::forgetFacts();
+    m_Watch.clear();
+    m_InputHandler->setStreamSize(m_ActiveVideoWidth, m_ActiveVideoHeight);
+    m_InputHandler->reconnectGamepads();
+    menu->refresh();
+
+    // Creates the video engine for the new picture
+    SDL_Event event = {};
+    event.type = SDL_RENDER_DEVICE_RESET;
+    SDL_PushEvent(&event);
+}
+
+void Session::waitForRestart()
+{
+    if (m_RestartThread != nullptr) {
+        m_RestartThread->wait();
+        delete m_RestartThread;
+        m_RestartThread = nullptr;
+    }
+}
+
+// Twice a second: enough to say later what went wrong
+void Session::watchStream(MacBridge* bridge)
+{
+    const Uint32 now = SDL_GetTicks();
+    if (m_LastFacts != 0 && !SDL_TICKS_PASSED(now, m_LastFacts + 500)) {
+        return;
+    }
+    m_LastFacts = now;
+
+    if (m_LastWifi == 0 || SDL_TICKS_PASSED(now, m_LastWifi + 5000)) {
+        m_LastWifi = now;
+        // macOS may take its time to answer
+        QThreadPool::globalInstance()->start([path = m_Path] {
+            bool slowBand = false;
+            s_WifiSignal = MacMedia::wifiSignal(path.interface, path.vpn, &slowBand);
+            s_SlowWifi = slowBand;
+        });
+    }
+
+    StreamFacts facts;
+    uint32_t rtt, variance;
+    if (LiGetEstimatedRttInfo(&rtt, &variance)) {
+        facts.latency = int(rtt);
+        facts.jitter = int(variance);
+    }
+    facts.lostOnTheWay = IVideoDecoder::s_LostOnTheWay;
+    facts.lostOnTheMac = IVideoDecoder::s_LostOnTheMac;
+    facts.fps = IVideoDecoder::s_ShownFps;
+    facts.targetFps = m_ActiveVideoFrameRate;
+    facts.hostMs = IVideoDecoder::s_HostMs;
+    facts.decodeMs = IVideoDecoder::s_DecodeMs;
+    facts.lowPower = NotchLayer::isLowPowerMode();
+    facts.wifiSignal = s_WifiSignal;
+    facts.slowWifi = s_SlowWifi;
+#ifdef Q_OS_DARWIN
+    if (IVideoDecoder::s_WifiPauses.found()) {
+        // Several times in a row, to be sure
+        facts.airDrop = ++m_PausesSeen >= 4;
+    }
+    else {
+        m_PausesSeen = 0;
+    }
+#endif
+    if (bridge != nullptr) {
+        const PcHealth health = bridge->health();
+        facts.processor = health.processor;
+        facts.graphics = health.graphics;
+        facts.degrees = health.degrees;
+    }
+    m_Watch.add(facts);
+}
+
+void Session::forgetTuning()
+{
+    if (!m_PictureOnTrial) {
+        return;
+    }
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "The new picture never came: back to the previous settings");
+    m_PictureOnTrial = false;
+
+    // Unless the user is leaving, the reconnection brings the picture back as it was
+    m_ConnectionLost = m_UnexpectedTermination;
+}
+
+// What must not be sent while there is no connection
+static bool isForPc(const SDL_Event& event)
+{
+    switch (event.type) {
+    case SDL_KEYDOWN:
+    case SDL_KEYUP:
+    case SDL_MOUSEMOTION:
+    case SDL_MOUSEBUTTONDOWN:
+    case SDL_MOUSEBUTTONUP:
+    case SDL_MOUSEWHEEL:
+    case SDL_FINGERDOWN:
+    case SDL_FINGERUP:
+    case SDL_FINGERMOTION:
+    case SDL_CONTROLLERAXISMOTION:
+    case SDL_CONTROLLERBUTTONDOWN:
+    case SDL_CONTROLLERBUTTONUP:
+    // Session::endRestart() looks again at what is plugged in
+    case SDL_CONTROLLERDEVICEADDED:
+    case SDL_CONTROLLERDEVICEREMOVED:
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+    case SDL_CONTROLLERSENSORUPDATE:
+    case SDL_CONTROLLERTOUCHPADDOWN:
+    case SDL_CONTROLLERTOUCHPADUP:
+    case SDL_CONTROLLERTOUCHPADMOTION:
+#endif
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+    case SDL_JOYBATTERYUPDATED:
+#endif
+    case SDL_RENDER_DEVICE_RESET:
+        return true;
+    case SDL_USEREVENT:
+        return event.user.code == SDL_CODE_MOUSE_EMULATION_TICK;
+    default:
+        return false;
+    }
 }
 
 void Session::flushWindowEvents()
@@ -2037,6 +2428,8 @@ void Session::interrupt()
 
 void Session::dispatchDeferredCleanup()
 {
+    m_RestartCancelled = true;
+
     // Interrupt the connection immediately so moonlight-common-c does not
     // spawn new termination callbacks before LiStopConnection() runs.
     LiInterruptConnection();
@@ -2270,22 +2663,63 @@ void Session::exec()
         identity.mac = QSslCertificate(IdentityManager::get()->getCertificate());
         identity.macKey = QSslKey(IdentityManager::get()->getPrivateKey(), QSsl::Rsa);
         bridge = std::make_unique<MacBridge>(m_Computer->activeAddress.address(), identity, m_InputHandler,
-                                             MacBridge::Options {m_Preferences->usbMouse, m_Preferences->sharedClipboard, m_Preferences->autoGameMode});
+                                             MacBridge::Options {m_Preferences->usbMouse, m_Preferences->sharedClipboard, m_Preferences->autoGameMode,
+                                                                 m_Preferences->pcMusic, m_Preferences->pcNotifications, m_Preferences->pcFinished,
+                                                                 m_Preferences->lockOnLeave});
     }
 
-    SessionMenuHost menuHost(this, bridge.get());
-    IVideoDecoder::s_ShownFps = -1;
-    IVideoDecoder::s_LostPercent = 0;
+    SDL_DisplayMode nativeMode;
+    SDL_Rect safeArea;
+    if (StreamUtils::getNativeDesktopMode(0, &nativeMode, &safeArea)) {
+        m_ExactSize = QSize(nativeMode.w, nativeMode.h);
+    }
+    m_StartedExact = m_ExactSize == QSize(m_ActiveVideoWidth, m_ActiveVideoHeight);
+
+#ifdef Q_OS_DARWIN
+    MacFunctionKeys functionKeys;
+#endif
+    std::unique_ptr<ClipRecorder> clips;
+    if (bridge && m_Preferences->gameClips) {
+        clips = std::make_unique<ClipRecorder>();
+    }
+    SessionMenuHost menuHost(this, bridge.get(), clips.get());
+    MiniWindow mini(m_Window);
+    bool miniFromFullScreen = false;
+    const auto leaveMini = [&] {
+        mini.leave();
+        if (miniFromFullScreen) {
+            pixelPerfect = std::make_unique<PixelPerfectDisplay>(m_Window, m_ActiveVideoWidth, m_ActiveVideoHeight);
+            toggleFullscreen();
+        }
+        m_InputHandler->setCaptureActive(true);
+    };
+    IVideoDecoder::forgetFacts();
     std::unique_ptr<NotchController> menu;
     if (NotchLayer::isSupported()) {
         menu = std::make_unique<NotchController>(m_Window, &menuHost);
+        if (m_Away && !m_IsReconnection) {
+            menu->announce(phrase("Away from home: lighter picture"), 4000);
+        }
     }
+#ifdef Q_OS_DARWIN
+    std::unique_ptr<TrackpadGestures> trackpad;
+    if (m_Preferences->trackpadGestures) {
+        trackpad = std::make_unique<TrackpadGestures>(m_Window, TrackpadGestures::Events {
+            [&] { return !m_Restarting && !mini.isActive() && m_InputHandler->isCaptureActive(); },
+            [&](SwipeReader::Swipe swipe) {
+                if (!TrackpadGestures::areTakenByMac()) {
+                    menuHost.swiped(swipe);
+                }
+            },
+            [&](int steps) { m_InputHandler->zoom(steps); }});
+    }
+#endif
 
     // Hijack this thread to be the SDL main thread. We have to do this
     // because we want to suspend all Qt processing until the stream is over.
     SDL_Event event;
     for (;;) {
-        if (bridge) {
+        if (bridge && !m_Restarting) {
             bridge->tick();
         }
         if (menu) {
@@ -2297,8 +2731,64 @@ void Session::exec()
                 const MacBridge::Question question = bridge->question();
                 menu->ask({question.text, question.mic, question.camera});
                 menu->setRoomWanted(bridge->wantsRoom());
+                PcMusic music;
+                if (bridge->takeMusic(music)) {
+                    menu->setMusic(music);
+                }
+                NotchCard card;
+                while (bridge->takeCard(card)) {
+                    menu->showCard(card);
+                }
+                const Uint32 flags = SDL_GetWindowFlags(m_Window);
+                bridge->setInBackground(mini.isActive() || !(flags & SDL_WINDOW_INPUT_FOCUS) || (flags & SDL_WINDOW_MINIMIZED));
+            }
+            if (!m_Restarting) {
+                watchStream(bridge.get());
+            }
+            // Once per connection: a click opens the right settings, unless the mouse is in the game
+            if (m_PausesSeen >= 4 && !m_ToldAirDrop && m_Preferences->connectionWarnings && !mini.isActive()) {
+                m_ToldAirDrop = true;
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "The Mac leaves the Wi-Fi every 524 ms, as AirDrop does");
+                menu->showCard({NotchCard::Kind::AirDrop, {}, phrase("AirDrop makes the picture stutter"),
+                                m_InputHandler->isAbsoluteMouseMode() ? phrase("Click to turn it off in the settings of the Mac")
+                                                                      : phrase("Turn it off in the settings of the Mac"), {}, {}});
+            }
+            if (clips) {
+                clips->setRunning(!m_InputHandler->isAbsoluteMouseMode() && !mini.isActive() && !m_Restarting && !NotchLayer::isLowPowerMode());
             }
             menu->tick();
+
+            if (std::exchange(m_MiniRequested, false) && !m_Restarting && !mini.isActive()) {
+                m_InputHandler->raiseAllKeys();
+                m_InputHandler->setCaptureActive(false);
+                miniFromFullScreen = SDL_GetWindowFlags(m_Window) & m_FullScreenFlag;
+                if (miniFromFullScreen) {
+                    toggleFullscreen();
+                    pixelPerfect.reset(); // the Mac gets its own size back
+                }
+                mini.enter(double(m_ActiveVideoWidth) / m_ActiveVideoHeight);
+                menu->setMini(true);
+            }
+
+            if (m_TuningRequested) {
+                m_TuningRequested = false;
+                if (!beginRestart(m_RequestedTuning, menu.get())) {
+                    goto DispatchDeferredCleanup;
+                }
+            }
+            if (m_Restarting && SDL_TICKS_PASSED(SDL_GetTicks(), m_RestartStart + RESTART_TIMEOUT_MS)) {
+                m_UnexpectedTermination = true;
+                goto DispatchDeferredCleanup;
+            }
+            if (m_AwaitingFrame && IVideoDecoder::s_FrameShown) {
+                // The new settings work: keep them
+                m_AwaitingFrame = false;
+                m_PictureOnTrial = false;
+                m_Preferences->setPicture(m_Picture, m_Away);
+                m_Preferences->save();
+                menu->releasePicture();
+                menu->workDone();
+            }
         }
 
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
@@ -2311,7 +2801,7 @@ void Session::exec()
         // NB: This behavior was introduced in SDL 2.0.16, but had a few critical
         // issues that could cause indefinite timeouts, delayed joystick detection,
         // and other problems.
-        if (!SDL_WaitEventTimeout(&event, menu ? menu->waitTimeout(1000) : 1000)) {
+        if (!SDL_WaitEventTimeout(&event, menu ? menu->waitTimeout(m_Restarting || m_AwaitingFrame ? 30 : 1000) : 1000)) {
             presence.runCallbacks();
             continue;
         }
@@ -2332,7 +2822,20 @@ void Session::exec()
             continue;
         }
 #endif
+        if (const MiniWindow::Answer answer = mini.handleEvent(event); answer != MiniWindow::Answer::NotMine) {
+            if (answer == MiniWindow::Answer::Back) {
+                menu->setMini(false);
+                leaveMini();
+            }
+            continue;
+        }
         if (menu && menu->handleEvent(event)) {
+            continue;
+        }
+        if (event.type == SDL_KEYDOWN || event.type == SDL_MOUSEBUTTONDOWN) {
+            menuHost.usedOtherwise();
+        }
+        if (m_Restarting && isForPc(event)) {
             continue;
         }
 
@@ -2352,7 +2855,17 @@ void Session::exec()
             case SDL_CODE_FLUSH_WINDOW_EVENT_BARRIER:
                 m_FlushingWindowEventsRef--;
                 break;
+            case SDL_CODE_STREAM_RESTARTED:
+                if (event.user.data1 == nullptr) {
+                    m_UnexpectedTermination = true;
+                    goto DispatchDeferredCleanup;
+                }
+                endRestart(menu.get());
+                break;
             case SDL_CODE_CONNECTION_TERMINATED:
+                if (static_cast<int>(reinterpret_cast<intptr_t>(event.user.data2)) != s_ConnectionNumber) {
+                    break; // the connection we have just closed ourselves
+                }
                 handleConnectionTerminated(static_cast<int>(reinterpret_cast<intptr_t>(event.user.data1)));
                 goto DispatchDeferredCleanup;
             case SDL_CODE_GAMECONTROLLER_RUMBLE:
@@ -2410,7 +2923,9 @@ void Session::exec()
                 m_InputHandler->notifyFocusGained();
                 break;
             case SDL_WINDOWEVENT_LEAVE:
-                m_InputHandler->notifyMouseLeave();
+                if (!m_Restarting) {
+                    m_InputHandler->notifyMouseLeave();
+                }
                 break;
             }
 
@@ -2420,6 +2935,10 @@ void Session::exec()
             if (needsFirstEnterCapture && event.window.event == SDL_WINDOWEVENT_ENTER) {
                 m_InputHandler->setCaptureActive(true);
                 needsFirstEnterCapture = false;
+            }
+
+            if (m_Restarting) {
+                break; // the video engine is created once the picture is back
             }
 
             // We want to recreate the decoder for resizes (full-screen toggles) and the initial shown event.
@@ -2585,6 +3104,10 @@ void Session::exec()
                 }
             }
 
+            if (menu) {
+                menu->holdPicture(); // over the new view, until it draws
+            }
+
             // Request an IDR frame to complete the reset
             LiRequestIdrFrame();
 
@@ -2667,7 +3190,15 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
+    forgetTuning();
+#ifdef Q_OS_DARWIN
+    trackpad.reset();
+#endif
     menu.reset();
+    clips.reset(); // its last film tells the bridge
+    if (bridge && !m_ConnectionLost && !m_UnexpectedTermination) {
+        bridge->sayGoodbye();
+    }
     bridge.reset();
     pixelPerfect.reset();
 
@@ -2718,7 +3249,7 @@ DispatchDeferredCleanup:
 
     // A reconnection resumes the display as it was, even if changed along the way
     if (m_FullScreenFlag != 0) {
-        m_IsFullScreen = SDL_GetWindowFlags(m_Window) & m_FullScreenFlag;
+        m_IsFullScreen = mini.isActive() ? miniFromFullScreen : (SDL_GetWindowFlags(m_Window) & m_FullScreenFlag) != 0;
     }
 
     dispatchDeferredCleanup();

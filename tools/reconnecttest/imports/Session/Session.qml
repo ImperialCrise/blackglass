@@ -2,6 +2,7 @@ import QtQml
 
 QtObject {
     property bool connectionLost: false
+    property bool settingsChanged: false
     property var launchWarnings: []
     property int starts: 0
     property int interrupts: 0

@@ -10,8 +10,10 @@ T.AbstractButton {
 
     property string pref
     property bool inverted: false
+    // Something to check before changing: receives what to do once it is fine
+    property var guard: null
     property string hint
-    readonly property bool on: StreamingPreferences[pref] !== inverted
+    property bool on: StreamingPreferences[pref] !== inverted
 
     Layout.fillWidth: true
     implicitHeight: Math.max(56, texts.implicitHeight + 24)
@@ -22,10 +24,12 @@ T.AbstractButton {
     Accessible.role: Accessible.CheckBox
     Accessible.checked: on
 
-    onClicked: {
+    function change() {
         StreamingPreferences[pref] = !StreamingPreferences[pref]
         StreamingPreferences.save()
     }
+
+    onClicked: guard ? guard(change) : change()
     Keys.onReturnPressed: clicked()
     Keys.onEnterPressed: clicked()
 

@@ -1,11 +1,18 @@
 #pragma once
 
+#include "diagnosis.h"
+#include "pcnews.h"
+
 #include <QImage>
+#include <QElapsedTimer>
 #include <QPainterPath>
 #include <QPointF>
 #include <QRectF>
 #include <QString>
+#include <QStringList>
 #include <QVector>
+
+#include <functional>
 
 class QPainter;
 
@@ -17,6 +24,7 @@ class NotchMenu
 public:
     static constexpr int CANVAS_WIDTH = 720;
     static constexpr int CANVAS_HEIGHT = 450;
+    static constexpr int MIN_BITRATE = 5, MAX_BITRATE = 150, BITRATE_STEP = 5; // in Mbps
 
     enum class Action {
         None,
@@ -33,17 +41,53 @@ public:
         TaskView,
         TaskManager,
         Snip,
+        SaveClip, // takes the place of Snip in game
         PasteText,
+        MiniWindow,
+        PreviousTrack,
+        PlayPause,
+        NextTrack,
         ToggleFullScreen,
         ToggleIsland,
         Quit,
         More, // shows or hides the rest of the menu
+        // The settings page
+        OpenSettings,
+        ClosePage,
+        Bitrate,
+        Fps30,
+        Fps60,
+        Fps120,
+        SizeExact,
+        Size1440,
+        Size1080,
+        ToggleSharpText,
+        ToggleSound,
+        ToggleScroll,
+        UndoSettings,
+        ApplySettings,
+        // The page that tells how the PC is doing
+        OpenHealth,
+        FixIt,
         // Answers to a question
         NotNow,
         Allow
     };
 
     enum class Key { Left, Right, Up, Down, Activate };
+
+    // What the PC encodes: changing it takes a short restart of the picture
+    struct Tuning {
+        int bitrate = 60; // in Mbps
+        int fps = 60;
+        int size = 0; // 0: one PC pixel for each Mac pixel; otherwise the height; -1: another size
+        bool sharpText = false;
+        bool operator==(const Tuning& other) const
+        {
+            return bitrate == other.bitrate && fps == other.fps && size == other.size && sharpText == other.sharpText;
+        }
+        bool operator!=(const Tuning& other) const { return !(*this == other); }
+    };
 
     struct Status {
         QString title;
@@ -65,6 +109,15 @@ public:
         int targetFps = 60;
         int lost = 0; // lost frames, in %
         bool usbMouse = false; // game mode goes through a USB mouse
+        Tuning tuning {};
+        bool canSharpText = false;
+        bool autoBitrate = false; // follows the size and frame rate
+        bool sound = true;
+        bool reverseScroll = false;
+        bool canClip = false; // the last seconds of the game are kept
+        double hostMs = -1, decodeMs = -1; // time spent on each frame, on the PC then here
+        PcHealth health {};
+        Verdict verdict {};
     };
 
     NotchMenu();
@@ -86,6 +139,45 @@ public:
     double islandWidth() const;
     bool isExpanded() const { return m_Expanded; }
     void toggleMore();
+
+    // The settings page slides in over the menu. Its picture settings are only a draft until they are applied.
+    void openSettings();
+    void openHealth();
+    void closePage();
+    bool isInPage() const { return isOpen() && m_Page != Page::Menu; }
+    bool isInHealth() const { return isOpen() && m_Page == Page::Health; }
+    // Opens the settings with a lighter picture ready to be applied
+    void proposeFix(Verdict::Fix fix);
+    // Does what a button of the page asks for, if the menu can do it alone
+    bool tune(Action action);
+    const Tuning& draft() const { return m_Draft; }
+    bool hasDraft() const { return m_Page == Page::Settings && m_Draft != m_Status.tuning; }
+    // The bitrate that suits a picture, in Mbps
+    void setAdvice(const std::function<int(const Tuning&)>& advice) { m_Advice = advice; }
+
+    // The battery of the Mac, which full screen hides. A level below 0 when there is none.
+    void setBattery(int level, bool plugged);
+
+    // What plays on the PC; empty when nothing does
+    void setMusic(const PcMusic& music);
+    const PcMusic& music() const { return m_Music; }
+    // The little bars that dance with the music, in points from the canvas corner. Empty when they must not be seen.
+    struct Bars {
+        QVector<QRectF> bars; // at their tallest
+        QColor color;
+    };
+    Bars bars() const;
+    // Someone else animates them: they are not drawn here
+    void setBarsElsewhere(bool elsewhere) { m_BarsElsewhere = elsewhere; }
+
+    // News under the notch; close() puts it away
+    void showCard(const NotchCard& card);
+    bool isShowingCard() const { return m_State == State::Card; }
+    const NotchCard& card() const { return m_Card; }
+
+    const Verdict& verdict() const { return m_Status.verdict; }
+    bool canSaveClip() const { return clips(); }
+
     void setReducedMotion(bool reduced) { m_ReducedMotion = reduced; }
 
     // The notch stretches a bit to announce the opening; progress goes from 0 to 1
@@ -98,6 +190,11 @@ public:
     // Says what the new mouse mode changes; close() puts it away
     void announceMode();
     bool isShowingMode() const { return m_State == State::Mode; }
+    // While the picture restarts: a ring turns, then becomes a check mark. close() puts it away.
+    void showWork(const QString& title, const QString& detail);
+    void finishWork(const QString& title, const QString& detail);
+    bool isWorking() const { return m_State == State::Work; }
+    bool isWorkDone() const { return isWorking() && m_WorkDone; }
     // A PC application wants the mic or the camera: two buttons under the notch
     struct Question {
         QString text;
@@ -142,8 +239,9 @@ public:
     QPointF centerOf(Action action) const;
 
 private:
-    enum class State { Hidden, Island, Handle, Peek, Notice, Mode, Question, Open };
-    enum class Kind { Segment, Toggle, Tile, Plain, Danger, More, Live };
+    enum class State { Hidden, Island, Handle, Peek, Notice, Mode, Work, Question, Card, Open };
+    enum class Kind { Segment, Toggle, Tile, Plain, Danger, More, Live, Link, Back, Slider, Apply, Player, Zone };
+    enum class Page { Menu, Settings, Health };
 
     struct Spring {
         double value = 0;
@@ -169,6 +267,41 @@ private:
     void paintHandle(QPainter& painter) const;
     void paintQuestion(QPainter& painter) const;
     void paintMode(QPainter& painter) const;
+    void paintWork(QPainter& painter) const;
+    double workWidth() const;
+    void paintSlider(QPainter& painter, const Item& item) const;
+    void paintPageHeader(QPainter& painter) const;
+    QString footText() const;
+    double sheetHeight() const;
+    void refreshLink();
+    bool clips() const { return m_Status.canClip && !m_Status.desktopMouse; }
+    static Page pageOf(int row) { return row >= HEALTH_ROW ? Page::Health : row >= SETTINGS_ROW ? Page::Settings : Page::Menu; }
+    void openPage(Page page);
+    // Where a button is right now: the music makes room for itself
+    QRectF place(const Item& item) const;
+    double musicRoom() const;
+    double musicPosition() const;
+    bool showsMusicOnIsland() const { return !m_Music.isEmpty() && m_Music.playing && !(m_State == State::Card && m_Card.kind == NotchCard::Kind::Music); }
+    void paintMusic(QPainter& painter) const;
+    void paintPlayer(QPainter& painter, Action action, const QPointF& center, const QColor& color) const;
+    void paintBars(QPainter& painter) const;
+    QVector<QRectF> barsAt(double left, double middle, double height) const;
+    void paintCard(QPainter& painter) const;
+    double cardHeight() const;
+    QStringList cardDetail() const;
+    void paintGauges(QPainter& painter) const;
+    void paintPath(QPainter& painter) const;
+    void paintVerdict(QPainter& painter) const;
+    double gaugeTarget(int index) const;
+    QString fixText() const;
+    void setBitrateAt(double x);
+    void change(const Tuning& draft);
+    void paintNetwork(QPainter& painter) const;
+    // In a window, the menu bar of the Mac already tells
+    bool showsBattery() const { return m_Battery >= 0 && m_Status.fullScreen; }
+    void paintBattery(QPainter& painter) const;
+    double pageProgress(int row) const;
+    int advised() const { return m_Advice ? m_Advice(m_Draft) : 0; }
     void paintModeIcon(QPainter& painter, bool desktop, const QPointF& center, const QColor& color) const;
     QString modeTitle() const;
     QString modeDetail() const;
@@ -201,12 +334,26 @@ private:
     void paintItem(QPainter& painter, int index) const;
     void paintIcon(QPainter& painter, Action action, const QPointF& center, const QColor& color) const;
 
+    static constexpr int SETTINGS_ROW = 10, HEALTH_ROW = 20;
+    static constexpr int GAUGES = 4;
+
     State m_State = State::Hidden;
     Spring m_Width;
     Spring m_Height;
     double m_Content = 0;
     bool m_Expanded = false;
     double m_MoreContent = 0;
+    Page m_Page = Page::Menu;
+    Page m_Side = Page::Settings; // the page seen, or the last one
+    double m_Turn = 0; // 0: the menu, 1: the page
+    Tuning m_Draft;
+    double m_DraftContent = 0;
+    double m_DraftLevel = 0; // where the slider is drawn, which glides to its value
+    double m_SlideLevel = 0;
+    bool m_Sliding = false;
+    bool m_BitrateByHand = false;
+    double m_FpsThumb = -1, m_SizeThumb = -1; // which choice is lit, on its way to the next one
+    std::function<int(const Tuning&)> m_Advice;
     bool m_Tucked = false;
     double m_NoticeContent = 0;
     Question m_Question;
@@ -219,6 +366,23 @@ private:
     double m_IslandContent = 0;
     double m_ModeContent = 0;
     double m_ModeTime = 0;
+    QString m_WorkTitle, m_WorkDetail;
+    double m_WorkContent = 0;
+    double m_WorkTime = 0;
+    double m_WorkCheck = 0;
+    bool m_WorkDone = false;
+    PcMusic m_Music;
+    QColor m_MusicTone;
+    QElapsedTimer m_MusicSince;
+    double m_MusicRoom = 0; // 1 once the menu made room for it
+    bool m_BarsElsewhere = false;
+    NotchCard m_Card;
+    double m_CardContent = 0;
+    double m_CardTime = 0;
+    double m_Gauges[GAUGES] = {};
+    int m_Battery = -1; // in %
+    bool m_Plugged = false;
+    double m_BatteryLevel = 0; // where it is drawn: it fills up as the menu opens
     QString m_Hint;
     double m_HintContent = 0;
     bool m_HasHandle = false;

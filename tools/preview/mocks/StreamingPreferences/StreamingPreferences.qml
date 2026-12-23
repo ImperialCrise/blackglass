@@ -56,6 +56,15 @@ QtObject {
     property bool autoGameMode: true
     property bool macShortcuts: true
     property bool usbMouse: false
+    property bool pcMusic: true
+    property bool pcNotifications: true
+    property bool pcFinished: true
+    property bool lockOnLeave: false
+    property bool gameClips: true
+    property bool trackpadGestures: true
+    property bool lighterAway: true
+    property bool touchId: false
+    property bool menuBarIcon: false
     function save() {}
     function retranslate() {}
 }

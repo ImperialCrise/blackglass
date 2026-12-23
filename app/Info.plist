@@ -52,6 +52,8 @@
 	<string>Blackglass sends your camera to the PC when a Windows app is watching and you turned it on in the menu.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Blackglass notices your screenshots on the desktop to send them to the PC. You can turn this off in the menu.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Blackglass puts the files you send from the PC in your Downloads.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_nvstream._tcp</string>

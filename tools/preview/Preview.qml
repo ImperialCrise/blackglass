@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 
 // Usage: qml -I tools/preview/mocks tools/preview/Preview.qml -- <state> <image.png>
-// States: on, several, busy, off, waking, unpaired, pairing, empty, settings0 to settings5, add, adding, addko
+// States: on, several, busy, off, waking, unpaired, pairing, empty, settings0 to settings6, add, adding, addko
 QtObject {
     id: preview
     property string initialView: Qt.resolvedUrl("../../app/gui/PcView.qml")

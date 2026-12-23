@@ -5,6 +5,7 @@
 #include <QPolygonF>
 #include <QRectF>
 #include <QString>
+#include <QVector>
 
 struct SDL_Window;
 
@@ -39,12 +40,24 @@ public:
     // A small glow running along a line, one at a time, in points from the image corner. Empty: none.
     // macOS animates them by itself: nothing is redrawn here between two measurements.
     void showSparks(const QPolygonF& line, const QColor& color);
+    // Little bars that dance with the music, in points from the image corner. Empty: none. Also animated by macOS.
+    void showBars(const QVector<QRectF>& bars, const QColor& color);
     void hide();
     // Slides everything below the notch down, by this many points
     void movePicture(double points);
+
+    // While the video engine restarts, its last image stays on screen, a little darker. In order:
+    // freeze before the engine goes, hold after it is gone and again after the new one is there, release once it draws.
+    void freezePicture();
+    void holdPicture();
+    void releasePicture();
 
 private:
     SDL_Window* m_Window;
     void* m_View;
     void* m_Sparks = nullptr;
+    void* m_Bars = nullptr;
+    QVector<QRectF> m_BarRects;
+    QColor m_BarColor;
+    void* m_Frozen = nullptr;
 };

@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 
 import FreeboxWaker 1.0
+import MacDesk 1.0
 import StreamingPreferences 1.0
 import SystemProperties 1.0
 
@@ -12,7 +13,7 @@ Item {
     objectName: qsTr("Settings")
 
     property int section: 0
-    readonly property var sections: [qsTr("Picture"), qsTr("Sound"), qsTr("Keyboard and mouse"), qsTr("Controllers"), qsTr("Wake-up"), qsTr("App")]
+    readonly property var sections: [qsTr("Picture"), qsTr("Sound"), qsTr("Keyboard and mouse"), qsTr("Controllers"), qsTr("Wake-up"), qsTr("Notch"), qsTr("App")]
 
     StackView.onActivated: sectionList.itemAt(section).forceActiveFocus()
     StackView.onDeactivating: StreamingPreferences.save()
@@ -162,7 +163,7 @@ Item {
                             textFormat: Text.PlainText
                             y: 36
                             width: parent.width
-                            text: qsTr("Lower it if the picture stutters, especially away from home.")
+                            text: qsTr("Lower it if the picture stutters.")
                             color: Theme.muted
                             font.pixelSize: 13
                         }
@@ -189,6 +190,11 @@ Item {
                         }
                     }
 
+                    SettingToggle {
+                        text: qsTr("Lighter away from home")
+                        hint: qsTr("Through a VPN or another network, the picture gets lighter by itself. What you change then in the notch only counts for away.")
+                        pref: "lighterAway"
+                    }
                     SettingToggle {
                         text: qsTr("Sharp text (4:4:4)")
                         hint: qsTr("Keeps every color. Great for reading and coding, needs more bitrate.")
@@ -299,6 +305,36 @@ Item {
                         text: qsTr("Mac shortcuts in Windows")
                         hint: qsTr("Cmd + C, V, A or Z, just like on the Mac. In Game mode, keys stay as they are.")
                         pref: "macShortcuts"
+                    }
+                    SettingToggle {
+                        id: gestures
+                        // Looked at again when coming back from System Settings
+                        property bool taken: MacDesk.threeFingersTaken()
+                        visible: Qt.platform.os === "osx"
+                        text: qsTr("Trackpad gestures in Windows")
+                        hint: qsTr("Three fingers up: all windows. Down: the desktop. Sideways: the next desktop. Pinch: zoom.")
+                        pref: "trackpadGestures"
+                        Connections {
+                            target: Qt.application
+                            function onStateChanged() { gestures.taken = MacDesk.threeFingersTaken() }
+                        }
+                    }
+                    Text {
+                        textFormat: Text.PlainText
+                        visible: gestures.visible && gestures.on && gestures.taken
+                        Layout.fillWidth: true
+                        Layout.topMargin: 12
+                        text: qsTr("For now, macOS keeps three fingers for itself. In the Trackpad settings, More Gestures, choose four fingers for Mission Control and for full screen apps.")
+                        color: Theme.muted
+                        font.pixelSize: 13
+                        wrapMode: Text.Wrap
+                    }
+                    PillButton {
+                        visible: gestures.visible && gestures.on && gestures.taken
+                        Layout.topMargin: 10
+                        Layout.bottomMargin: 12
+                        text: qsTr("Open the Trackpad settings")
+                        onClicked: MacDesk.openTrackpadSettings()
                     }
                     SettingChoice {
                         text: qsTr("Send system shortcuts to Windows")
@@ -417,6 +453,31 @@ Item {
                     }
                 }
 
+                // Notch
+                ColumnLayout {
+                    spacing: 0
+                    SettingToggle {
+                        text: qsTr("Music playing on the PC")
+                        hint: qsTr("Its cover beside the notch, and its buttons in the menu.")
+                        pref: "pcMusic"
+                    }
+                    SettingToggle {
+                        text: qsTr("Windows notifications")
+                        hint: qsTr("They drop from the notch, even over a game. When you look elsewhere, the Mac shows them.")
+                        pref: "pcNotifications"
+                    }
+                    SettingToggle {
+                        text: qsTr("Tell me when it is finished")
+                        hint: qsTr("A download, a game that installs, a long render.")
+                        pref: "pcFinished"
+                    }
+                    SettingToggle {
+                        text: qsTr("Clips of my games")
+                        hint: qsTr("In Game mode, the last 30 seconds stay in memory. Cmd + Control + C saves them in Movies.")
+                        pref: "gameClips"
+                    }
+                }
+
                 // Application
                 ColumnLayout {
                     spacing: 0
@@ -435,6 +496,34 @@ Item {
                             { "text": "Português", "value": StreamingPreferences.LANG_PT_BR }
                         ]
                         onPicked: StreamingPreferences.retranslate()
+                    }
+                    SettingToggle {
+                        visible: Qt.platform.os === "osx"
+                        text: qsTr("Blackglass in the menu bar")
+                        hint: qsTr("See whether the PC is on, wake it or open it from the top of the Mac. Closing the window keeps the app there.")
+                        pref: "menuBarIcon"
+                    }
+                    SettingToggle {
+                        visible: Qt.platform.os === "osx"
+                        text: qsTr("Open when the Mac starts")
+                        hint: qsTr("Quietly, in the menu bar.")
+                        enabled: StreamingPreferences.menuBarIcon || on
+                        on: MacDesk.openAtLogin
+                        guard: function() { MacDesk.openAtLogin = !MacDesk.openAtLogin }
+                    }
+                    SettingToggle {
+                        visible: Qt.platform.os === "osx"
+                        text: qsTr("Touch ID to open the PC")
+                        hint: MacDesk.canAuthenticate ? qsTr("Or the password of the Mac.") : qsTr("This Mac has neither Touch ID nor a password.")
+                        enabled: MacDesk.canAuthenticate
+                        pref: "touchId"
+                        // Turning it off takes a finger too
+                        guard: function(change) { window.unlock(qsTr("change this setting"), change) }
+                    }
+                    SettingToggle {
+                        text: qsTr("Lock Windows when I leave")
+                        hint: qsTr("Also a minute after the connection is lost. Windows then asks for its password or PIN.")
+                        pref: "lockOnLeave"
                     }
                     SettingToggle {
                         text: qsTr("Match the PC resolution")

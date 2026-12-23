@@ -18,3 +18,8 @@ QByteArray MacMedia::toPng(const QByteArray&) { return QByteArray(); }
 QString MacMedia::screenshotFolder() { return QString(); }
 bool MacMedia::isScreenshot(const QString&) { return false; }
 void MacMedia::chooseFiles(SDL_Window*, std::function<void(const QStringList&)>) {}
+int MacMedia::wifiSignal(const QString&, bool, bool*) { return 0; }
+void MacMedia::markDownloaded(const QString&) {}
+void MacMedia::showInFinder(const QString&) {}
+void MacMedia::openSettings(SettingsPane) {}
+void MacMedia::notify(const QString&, const QString&) {}

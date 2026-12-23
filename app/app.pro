@@ -198,7 +198,12 @@ SOURCES += \
     streaming/input/reltouch.cpp \
     streaming/session.cpp \
     streaming/reconnector.cpp \
+    backend/macdesk.cpp \
+    backend/networkpath.cpp \
+    streaming/menu/diagnosis.cpp \
+    streaming/menu/miniwindow.cpp \
     streaming/menu/notchmenu.cpp \
+    streaming/menu/notchnews.cpp \
     streaming/menu/notchcontroller.cpp \
     streaming/menu/notchdemo.cpp \
     streaming/relay/relaylink.cpp \
@@ -246,9 +251,18 @@ HEADERS += \
     settings/streamingpreferences.h \
     streaming/input/input.h \
     streaming/input/macshortcuts.h \
+    streaming/input/macfunctionkeys.h \
     streaming/session.h \
     streaming/reconnector.h \
+    backend/macdesk.h \
+    backend/networkpath.h \
+    streaming/menu/diagnosis.h \
+    streaming/input/trackpadgestures.h \
+    streaming/menu/miniwindow.h \
     streaming/menu/notchmenu.h \
+    streaming/video/cliprecorder.h \
+    streaming/menu/notchpaint.h \
+    streaming/menu/pcnews.h \
     streaming/menu/notchcontroller.h \
     streaming/menu/notchlayer.h \
     streaming/menu/notchdemo.h \
@@ -439,10 +453,15 @@ win32:!winrt {
 macx {
     message(VideoToolbox renderer selected)
 
-    LIBS += -framework Security
+    LIBS += -framework Security -framework CoreWLAN -framework UserNotifications -framework LocalAuthentication -framework ServiceManagement
 
     SOURCES += \
+        streaming/input/macfunctionkeys_mac.mm \
+        backend/macdesk_mac.mm \
+        streaming/input/trackpadgestures_mac.mm \
+        streaming/menu/miniwindow_mac.mm \
         streaming/menu/notchlayer_mac.mm \
+        streaming/video/cliprecorder_mac.mm \
         streaming/relay/macmedia_mac.mm \
         streaming/video/ffmpeg-renderers/vt_base.mm \
         streaming/video/ffmpeg-renderers/vt_avsamplelayer.mm \
@@ -454,7 +473,7 @@ macx {
         streaming/video/videodemo.h
 }
 !macx {
-    SOURCES += streaming/menu/notchlayer_none.cpp streaming/relay/macmedia_none.cpp
+    SOURCES += streaming/menu/notchlayer_none.cpp streaming/relay/macmedia_none.cpp streaming/video/cliprecorder_none.cpp
 }
 discord-rpc {
     message(Discord integration enabled)

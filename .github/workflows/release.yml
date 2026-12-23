@@ -32,8 +32,9 @@ jobs:
           echo "Releasing $TAG ($COMMIT) from build $RUN"
           gh run download "$RUN" --name Blackglass-mac
           sha256sum Blackglass.zip | tee Blackglass.zip.sha256
-          gh release create "$TAG" Blackglass.zip Blackglass.zip.sha256 --verify-tag --prerelease --title "Blackglass $TAG" \
-            --notes "Apple Silicon, macOS 13 or later. [How to install](https://github.com/$GH_REPO/blob/master/docs/install.md)"
+          gh api "repos/$GH_REPO/contents/docs/releases/$TAG.md?ref=$COMMIT" -H "Accept: application/vnd.github.raw" > notes.md || : > notes.md
+          printf '\nApple Silicon, macOS 13 or later. [How to install](https://github.com/%s/blob/master/docs/install.md)\n' "$GH_REPO" >> notes.md
+          gh release create "$TAG" Blackglass.zip Blackglass.zip.sha256 --verify-tag --prerelease --title "Blackglass $TAG" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

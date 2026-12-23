@@ -62,6 +62,20 @@
 #define SER_KEEPAWAKE "keepawake"
 #define SER_LANGUAGE "language"
 #define SER_RENDERER "renderer"
+#define SER_PCMUSIC "pcmusic"
+#define SER_PCNOTIFICATIONS "pcnotifications"
+#define SER_PCFINISHED "pcfinished"
+#define SER_LOCKONLEAVE "lockonleave"
+#define SER_GAMECLIPS "gameclips"
+#define SER_TRACKPADGESTURES "trackpadgestures"
+#define SER_LIGHTERAWAY "lighteraway"
+#define SER_TOUCHID "touchid"
+#define SER_MENUBARICON "menubaricon"
+#define SER_AWAYWIDTH "awaywidth"
+#define SER_AWAYHEIGHT "awayheight"
+#define SER_AWAYFPS "awayfps"
+#define SER_AWAYBITRATE "awaybitrate"
+#define SER_AWAYSHARPTEXT "awaysharptext"
 
 #define CURRENT_DEFAULT_VER 2
 
@@ -140,6 +154,20 @@ void StreamingPreferences::reload()
     usbMouse = settings.value(SER_USBMOUSE, false).toBool();
     sharedClipboard = settings.value(SER_SHAREDCLIPBOARD, true).toBool();
     autoGameMode = settings.value(SER_AUTOGAMEMODE, true).toBool();
+    pcMusic = settings.value(SER_PCMUSIC, true).toBool();
+    pcNotifications = settings.value(SER_PCNOTIFICATIONS, true).toBool();
+    pcFinished = settings.value(SER_PCFINISHED, true).toBool();
+    lockOnLeave = settings.value(SER_LOCKONLEAVE, false).toBool();
+    gameClips = settings.value(SER_GAMECLIPS, true).toBool();
+    trackpadGestures = settings.value(SER_TRACKPADGESTURES, true).toBool();
+    lighterAway = settings.value(SER_LIGHTERAWAY, true).toBool();
+    touchId = settings.value(SER_TOUCHID, false).toBool();
+    menuBarIcon = settings.value(SER_MENUBARICON, true).toBool();
+    m_AwayWidth = settings.value(SER_AWAYWIDTH, 0).toInt();
+    m_AwayHeight = settings.value(SER_AWAYHEIGHT, 0).toInt();
+    m_AwayFps = settings.value(SER_AWAYFPS, 0).toInt();
+    m_AwayBitrateKbps = settings.value(SER_AWAYBITRATE, 0).toInt();
+    m_AwaySharpText = settings.value(SER_AWAYSHARPTEXT, false).toBool();
     // An already linked Freebox keeps being used
     remoteWake = static_cast<RemoteWake>(settings.value(SER_REMOTEWAKE, settings.contains("freeboxuid") ? RW_FREEBOX : RW_NONE).toInt());
     wakeLink = settings.value(SER_WAKELINK).toString();
@@ -387,6 +415,20 @@ void StreamingPreferences::save()
     settings.setValue(SER_USBMOUSE, usbMouse);
     settings.setValue(SER_SHAREDCLIPBOARD, sharedClipboard);
     settings.setValue(SER_AUTOGAMEMODE, autoGameMode);
+    settings.setValue(SER_PCMUSIC, pcMusic);
+    settings.setValue(SER_PCNOTIFICATIONS, pcNotifications);
+    settings.setValue(SER_PCFINISHED, pcFinished);
+    settings.setValue(SER_LOCKONLEAVE, lockOnLeave);
+    settings.setValue(SER_GAMECLIPS, gameClips);
+    settings.setValue(SER_TRACKPADGESTURES, trackpadGestures);
+    settings.setValue(SER_LIGHTERAWAY, lighterAway);
+    settings.setValue(SER_TOUCHID, touchId);
+    settings.setValue(SER_MENUBARICON, menuBarIcon);
+    settings.setValue(SER_AWAYWIDTH, m_AwayWidth);
+    settings.setValue(SER_AWAYHEIGHT, m_AwayHeight);
+    settings.setValue(SER_AWAYFPS, m_AwayFps);
+    settings.setValue(SER_AWAYBITRATE, m_AwayBitrateKbps);
+    settings.setValue(SER_AWAYSHARPTEXT, m_AwaySharpText);
     settings.setValue(SER_MACSHORTCUTS, macShortcuts);
     settings.setValue(SER_REMOTEWAKE, static_cast<int>(remoteWake));
     settings.setValue(SER_WAKELINK, wakeLink);
@@ -460,4 +502,52 @@ int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool
     }
 
     return qRound(resolutionFactor * frameRateFactor) * 1000;
+}
+
+int StreamingPreferences::lighterBitrate(int advisedKbps)
+{
+    return qBound(10000, advisedKbps / 3 / 1000 * 1000, 30000);
+}
+
+StreamingPreferences::Picture StreamingPreferences::picture(bool away) const
+{
+    Picture picture {width, height, fps, bitrateKbps, autoAdjustBitrate, enableYUV444, matchDisplay};
+    if (!away) {
+        return picture;
+    }
+    if (m_AwayWidth > 0 && m_AwayHeight > 0) {
+        picture.width = m_AwayWidth;
+        picture.height = m_AwayHeight;
+    }
+    picture.fps = m_AwayFps > 0 ? m_AwayFps : qMin(fps, 60);
+    picture.sharpText = m_AwaySharpText;
+    picture.autoBitrate = m_AwayBitrateKbps == 0;
+    picture.bitrateKbps = m_AwayBitrateKbps > 0 ? m_AwayBitrateKbps :
+                              lighterBitrate(getDefaultBitrate(picture.width, picture.height, picture.fps, picture.sharpText));
+    return picture;
+}
+
+void StreamingPreferences::setPicture(const Picture& picture, bool away)
+{
+    if (away) {
+        // Same size as at home: keep following it
+        const bool same = picture.width == width && picture.height == height;
+        m_AwayWidth = same ? 0 : picture.width;
+        m_AwayHeight = same ? 0 : picture.height;
+        m_AwayFps = picture.fps;
+        m_AwayBitrateKbps = picture.autoBitrate ? 0 : picture.bitrateKbps;
+        m_AwaySharpText = picture.sharpText;
+        return;
+    }
+    width = picture.width;
+    height = picture.height;
+    fps = picture.fps;
+    bitrateKbps = picture.bitrateKbps;
+    autoAdjustBitrate = picture.autoBitrate;
+    enableYUV444 = picture.sharpText;
+    matchDisplay = picture.matchDisplay;
+    emit displayModeChanged();
+    emit bitrateChanged();
+    emit autoAdjustBitrateChanged();
+    emit enableYUV444Changed();
 }

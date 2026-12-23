@@ -12,5 +12,9 @@ double NotchLayer::notchWidth() const { return 184; }
 void NotchLayer::present(const QImage&, const QRectF&) {}
 QString NotchLayer::cursorZone(SDL_Window*, bool* limited) { *limited = false; return {}; }
 void NotchLayer::showSparks(const QPolygonF&, const QColor&) {}
+void NotchLayer::showBars(const QVector<QRectF>&, const QColor&) {}
 void NotchLayer::hide() {}
 void NotchLayer::movePicture(double) {}
+void NotchLayer::freezePicture() {}
+void NotchLayer::holdPicture() {}
+void NotchLayer::releasePicture() {}

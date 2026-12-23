@@ -20,6 +20,7 @@ MacShortcuts::Rule MacShortcuts::ruleFor(const SDL_Keysym& key) const
 
     if (m_CommandKeys > 0 && !m_OptionDown) {
         switch (key.scancode) {
+        case SDL_SCANCODE_F4:
         case SDL_SCANCODE_TAB: return {key.scancode, Role::Alt, Role::None};
         case SDL_SCANCODE_LEFT: return {SDL_SCANCODE_HOME, Role::None, Role::None};
         case SDL_SCANCODE_RIGHT: return {SDL_SCANCODE_END, Role::None, Role::None};

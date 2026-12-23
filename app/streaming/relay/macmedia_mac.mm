@@ -4,6 +4,7 @@
 #include "SDL_compat.h"
 #include <SDL_syswm.h>
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 
@@ -14,6 +15,8 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
 #import <CoreAudio/CoreAudio.h>
+#import <CoreWLAN/CoreWLAN.h>
+#import <UserNotifications/UserNotifications.h>
 #import <VideoToolbox/VideoToolbox.h>
 
 static const int CAMERA_WIDTH = 1280, CAMERA_HEIGHT = 720, CAMERA_FPS = 30;
@@ -433,3 +436,49 @@ void MacMedia::chooseFiles(SDL_Window* window, std::function<void(const QStringL
         chosen(paths);
     }];
 }
+
+int MacMedia::wifiSignal(const QString& interface, bool vpn, bool* slow)
+{ @autoreleasepool {
+    *slow = false;
+    CWInterface* wifi = CWWiFiClient.sharedWiFiClient.interface;
+    if (wifi == nil || !wifi.powerOn || (!vpn && QString::fromNSString(wifi.interfaceName) != interface)) {
+        return 0;
+    }
+    *slow = wifi.wlanChannel.channelBand == kCWChannelBand2GHz;
+    return int(wifi.rssiValue);
+}}
+
+void MacMedia::markDownloaded(const QString& path)
+{
+    const QByteArray value = QString("0083;%1;Blackglass;").arg(QDateTime::currentSecsSinceEpoch(), 8, 16, QChar('0')).toUtf8();
+    setxattr(path.toUtf8().constData(), "com.apple.quarantine", value.constData(), value.size(), 0, 0);
+}
+
+void MacMedia::showInFinder(const QString& path)
+{ @autoreleasepool {
+    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:path.toNSString()]]];
+}}
+
+void MacMedia::openSettings(SettingsPane pane)
+{ @autoreleasepool {
+    NSString* name = pane == SettingsPane::Battery ? @"com.apple.Battery-Settings.extension"
+                   : pane == SettingsPane::AirDrop ? @"com.apple.AirDrop-Handoff-Settings.extension"
+                                                   : @"com.apple.Trackpad-Settings.extension";
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:[@"x-apple.systempreferences:" stringByAppendingString:name]]];
+}}
+
+void MacMedia::notify(const QString& title, const QString& text)
+{ @autoreleasepool {
+    if (NSBundle.mainBundle.bundleIdentifier == nil) {
+        return; // macOS only accepts notifications from an application
+    }
+    UNMutableNotificationContent* content = [[[UNMutableNotificationContent alloc] init] autorelease];
+    content.title = title.toNSString();
+    content.body = text.toNSString();
+    UNUserNotificationCenter* center = UNUserNotificationCenter.currentNotificationCenter;
+    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted, NSError*) {
+        if (granted) {
+            [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString content:content trigger:nil] withCompletionHandler:nil];
+        }
+    }];
+}}

@@ -138,6 +138,15 @@ public:
     Q_PROPERTY(bool usbMouse MEMBER usbMouse NOTIFY usbMouseChanged)
     Q_PROPERTY(bool sharedClipboard MEMBER sharedClipboard NOTIFY sharedClipboardChanged)
     Q_PROPERTY(bool autoGameMode MEMBER autoGameMode NOTIFY autoGameModeChanged)
+    Q_PROPERTY(bool pcMusic MEMBER pcMusic NOTIFY pcMusicChanged)
+    Q_PROPERTY(bool pcNotifications MEMBER pcNotifications NOTIFY pcNotificationsChanged)
+    Q_PROPERTY(bool pcFinished MEMBER pcFinished NOTIFY pcFinishedChanged)
+    Q_PROPERTY(bool lockOnLeave MEMBER lockOnLeave NOTIFY lockOnLeaveChanged)
+    Q_PROPERTY(bool gameClips MEMBER gameClips NOTIFY gameClipsChanged)
+    Q_PROPERTY(bool trackpadGestures MEMBER trackpadGestures NOTIFY trackpadGesturesChanged)
+    Q_PROPERTY(bool lighterAway MEMBER lighterAway NOTIFY lighterAwayChanged)
+    Q_PROPERTY(bool touchId MEMBER touchId NOTIFY touchIdChanged)
+    Q_PROPERTY(bool menuBarIcon MEMBER menuBarIcon NOTIFY menuBarIconChanged)
     Q_PROPERTY(bool macShortcuts MEMBER macShortcuts NOTIFY macShortcutsChanged)
     Q_PROPERTY(RemoteWake remoteWake MEMBER remoteWake NOTIFY remoteWakeChanged)
     Q_PROPERTY(QString wakeLink MEMBER wakeLink NOTIFY wakeLinkChanged)
@@ -170,6 +179,16 @@ public:
 
     Q_INVOKABLE bool retranslate();
 
+    // What the picture is made of. Away from home, another one is remembered.
+    struct Picture {
+        int width, height, fps, bitrateKbps;
+        bool autoBitrate, sharpText;
+        bool matchDisplay; // only at home
+    };
+    Picture picture(bool away) const;
+    void setPicture(const Picture& picture, bool away);
+    static int lighterBitrate(int advisedKbps);
+
     // Directly accessible members for preferences
     int width;
     int height;
@@ -190,6 +209,15 @@ public:
     bool sharedClipboard;
     bool autoGameMode;
     bool macShortcuts;
+    bool pcMusic; // What plays on the PC, under the notch
+    bool pcNotifications; // Those of Windows, under the notch
+    bool pcFinished; // Tells when a download or a long job ends
+    bool lockOnLeave; // Windows locks when the Mac leaves
+    bool gameClips; // Keeps the last seconds of a game in memory
+    bool trackpadGestures; // Three fingers and pinch go to Windows
+    bool lighterAway; // Lighter picture away from home
+    bool touchId; // Asks who is there before opening a PC
+    bool menuBarIcon; // Blackglass stays in the menu bar of the Mac
     RemoteWake remoteWake;
     QString wakeLink;
     bool absoluteTouchMode;
@@ -236,6 +264,15 @@ signals:
     void sharedClipboardChanged();
     void autoGameModeChanged();
     void macShortcutsChanged();
+    void pcMusicChanged();
+    void pcNotificationsChanged();
+    void pcFinishedChanged();
+    void lockOnLeaveChanged();
+    void gameClipsChanged();
+    void trackpadGesturesChanged();
+    void lighterAwayChanged();
+    void touchIdChanged();
+    void menuBarIconChanged();
     void remoteWakeChanged();
     void wakeLinkChanged();
     void absoluteTouchModeChanged();
@@ -267,6 +304,10 @@ private:
     explicit StreamingPreferences(QQmlEngine *qmlEngine);
 
     QString getSuffixFromLanguage(Language lang);
+
+    // 0: chosen from what is set for home
+    int m_AwayWidth, m_AwayHeight, m_AwayFps, m_AwayBitrateKbps;
+    bool m_AwaySharpText;
 
     QQmlEngine* m_QmlEngine;
 };

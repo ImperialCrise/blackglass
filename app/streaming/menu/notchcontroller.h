@@ -21,6 +21,12 @@ public:
     virtual int menuLatency() = 0; // in ms, -1 if unknown
     virtual bool isDesktopMode() = 0;
     virtual void menuAction(NotchMenu::Action action) = 0;
+    // Restarts the picture with these settings; NotchController::workDone() when it is back
+    virtual void applyTuning(const NotchMenu::Tuning& tuning) = 0;
+    virtual int advisedBitrate(const NotchMenu::Tuning& tuning) = 0; // in Mbps
+    // The page about the PC is on screen: its figures are worth measuring
+    virtual void healthWatched(bool watched) = 0;
+    virtual void cardClicked(const NotchCard& card) = 0;
     virtual void questionAnswered(bool allowed) = 0;
     // The picture slides below the notch: the mouse must follow
     virtual void pictureMoved(int points, bool settled) = 0;
@@ -38,10 +44,21 @@ public:
     void tick();
     // Brief message under the notch. While a mode is being explained, it waits for its turn.
     void announce(const QString& text, Uint32 durationMs = 2600);
+    // News of the PC, one after the other
+    void showCard(const NotchCard& card);
+    void setMusic(const PcMusic& music) { m_Menu.setMusic(music); }
+    // The picture is in a corner of the Mac: only short messages are left
+    void setMini(bool mini);
     // Call on each round: stays on screen until answered, or until an empty question withdraws it
     void ask(const NotchMenu::Question& question);
     // The PC shows something useful behind the notch. Call on each round.
     void setRoomWanted(bool wanted);
+    // The picture is back with the new settings
+    void workDone();
+    // See NotchLayer
+    void freezePicture() { m_Layer.freezePicture(); }
+    void holdPicture() { m_Layer.holdPicture(); }
+    void releasePicture() { m_Layer.releasePicture(); }
     double pictureOffset() const { return m_Offset; }
     // Call when the displayed state may have changed
     void refresh();
@@ -66,6 +83,9 @@ private:
     void watchEdgeFromScreen();
     void stopPeeking();
     void showQuestion();
+    void showNextCard(Uint32 ticks);
+    void keepCardUnderCursor(Uint32 ticks);
+    bool isOnCard(int x, int y) const;
     bool handleWheel(const SDL_MouseWheelEvent& event);
     void setRoomByHand(bool wanted);
     void movePicture(double seconds, Uint32 ticks);
@@ -74,6 +94,7 @@ private:
     void refreshNotch();
     bool isWindowed() const;
     void refreshIsland(Uint32 ticks);
+    void refreshBattery(Uint32 ticks);
     void closeWhenLeft(Uint32 ticks);
     bool isHoverable() const;
     void updateCursor(bool overItem);
@@ -89,6 +110,7 @@ private:
     Uint64 m_LastTick;
     Uint32 m_PeekStart;
     Uint32 m_LastLatency;
+    Uint32 m_LastBattery = 0;
     Uint32 m_NoticeEnd;
     Uint32 m_LastIsland;
     Uint32 m_LeftSince;
@@ -103,6 +125,13 @@ private:
     int m_Mode; // mouse mode already told: -1 before the first look, then 0 or 1
     QString m_NextNotice;
     Uint32 m_NextNoticeMs;
+    struct WaitingCard {
+        NotchCard card;
+        Uint32 since;
+    };
+    QVector<WaitingCard> m_Cards;
+    bool m_HealthWatched = false;
+    bool m_Mini = false;
     NotchMenu::Question m_Question;
     // The picture slides down when Windows shows something behind the notch, or when asked by hand
     bool m_RoomWanted;

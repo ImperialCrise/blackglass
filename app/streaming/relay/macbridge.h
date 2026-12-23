@@ -3,6 +3,7 @@
 #include "macmedia.h"
 #include "relaylink.h"
 #include "screenshotwatcher.h"
+#include "streaming/menu/pcnews.h"
 
 #include <QElapsedTimer>
 #include <QMutex>
@@ -24,6 +25,10 @@ public:
         bool usbMouse;
         bool clipboard; // copy on one side, paste on the other
         bool autoGame; // switch to Game mode when a game takes the whole screen
+        bool music; // what plays on the PC, and its buttons
+        bool notifications; // those of Windows
+        bool finished; // downloads and long jobs
+        bool lock; // Windows locks once the Mac is gone
     };
 
     MacBridge(const QString& host, const RelayLink::Identity& identity, SdlInputHandler* input, const Options& options);
@@ -34,6 +39,23 @@ public:
 
     // Message to show under the notch, empty if there is none
     QString takeNotice();
+
+    // News to show under the notch, false if there is none
+    bool takeCard(NotchCard& card);
+    // False while nothing changed since the last call
+    bool takeMusic(PcMusic& music);
+    enum class Player { Toggle, Next, Previous };
+    void orderMusic(Player order);
+    // Figures of the PC are only measured while someone looks at them
+    void watchHealth(bool watched);
+    PcHealth health();
+    // From any thread
+    void showCard(const NotchCard& card);
+    void tell(const QString& text) { notice(text); }
+    // Nobody looks at the picture right now: news go to the corner of the Mac instead
+    void setInBackground(bool background) { m_InBackground = background; }
+    // The Mac leaves on purpose
+    void sayGoodbye();
 
     // A PC application needs something the Mac does not lend yet. Empty if there is nothing to ask.
     struct Question {
@@ -70,6 +92,8 @@ private:
     void watchNeed(MacMedia::Device device);
     void updateQuestion();
     void notice(const QString& text);
+    void tellWishes();
+    void hear(const QJsonObject& news);
 
     // Shared with macOS, which may answer after the end of the connection
     enum class Answer { None, Granted, Refused };
@@ -124,6 +148,15 @@ private:
     // Only from the link thread
     bool m_MicWanted = false;
     bool m_CameraWanted = false;
+
+    QMutex m_NewsLock;
+    QVector<NotchCard> m_Cards;
+    PcMusic m_Music;
+    bool m_MusicChanged = false;
+    bool m_MusicHeard = false; // what already played when connecting is not news
+    PcHealth m_Health;
+    bool m_HealthWatched = false;
+    std::atomic<bool> m_InBackground {false};
 
     QMutex m_NoticeLock;
     QStringList m_Notices;

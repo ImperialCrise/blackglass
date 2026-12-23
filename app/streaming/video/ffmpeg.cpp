@@ -1,3 +1,4 @@
+#include "cliprecorder.h"
 #include "ffmpeg.h"
 #include <Limelight.h>
 #include "utils.h"
@@ -2064,6 +2065,9 @@ void FFmpegVideoDecoder::decoderThreadProc()
                     m_ActiveWndVideoStats.decodedFrames++;
 
                     // Queue the frame for rendering (or render now if pacer is disabled)
+                    if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
+                        ClipRecorder::addPicture(frame->data[3]);
+                    }
                     m_Pacer->submitFrame(frame);
                 }
                 else if (err == AVERROR(EAGAIN)) {
@@ -2142,6 +2146,7 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
     }
 
     m_BwTracker.AddBytes(du->fullLength);
+    s_WifiPauses.add(du->presentationTimeUs, du->receiveTimeUs);
 
     // Flip stats windows roughly every second
     if (LiGetMicroseconds() > m_ActiveWndVideoStats.measurementStartUs + 1000000) {
@@ -2162,6 +2167,12 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
         s_ShownFps = qRound(window.renderedFrames / seconds);
         s_LostPercent = window.totalFrames == 0 ? 0 :
                             (window.networkDroppedFrames + window.pacerDroppedFrames) * 100 / window.totalFrames;
+
+        const auto share = [&window](double part) { return window.totalFrames == 0 ? 0.0f : float(part * 100 / window.totalFrames); };
+        s_LostOnTheWay = share(window.networkDroppedFrames);
+        s_LostOnTheMac = share(window.pacerDroppedFrames);
+        s_HostMs = window.framesWithHostProcessingLatency == 0 ? -1 : window.totalHostProcessingLatency / 10.0f / window.framesWithHostProcessingLatency;
+        s_DecodeMs = window.decodedFrames == 0 ? -1 : window.totalDecodeTimeUs / 1000.0f / window.decodedFrames;
 
         // Accumulate these values into the global stats
         addVideoStats(m_ActiveWndVideoStats, m_GlobalVideoStats);

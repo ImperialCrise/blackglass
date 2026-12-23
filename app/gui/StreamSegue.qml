@@ -105,8 +105,14 @@ Item {
     {
         detachSession()
         reconnecting = true
-        stageText = qsTr("Connection lost, bringing it back…")
-        hintText.text = qsTr("Your screen comes back by itself as soon as the network does.")
+        if (session.settingsChanged) {
+            stageText = qsTr("Applying your settings…")
+            hintText.text = qsTr("Your apps stay open on the PC.")
+        }
+        else {
+            stageText = qsTr("Connection lost, bringing it back…")
+            hintText.text = qsTr("Your screen comes back by itself as soon as the network does.")
+        }
         stageSpinner.visible = true
         stageLabel.visible = true
         hintText.visible = true

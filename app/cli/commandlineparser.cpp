@@ -441,6 +441,9 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     }
 
     // Resolve --packet-size option
+    if (displaySet || parser.isSet("fps") || yuv444Set || parser.isSet("bitrate")) {
+        preferences->lighterAway = false; // asked for by name: wherever one is
+    }
     if (parser.isSet("packet-size")) {
         preferences->packetSize = parser.getIntOption("packet-size");
         if (preferences->packetSize < 1024) {

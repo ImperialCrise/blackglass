@@ -220,12 +220,14 @@ CenteredGridView {
                 return
             }
 
-            var component = Qt.createComponent("StreamSegue.qml")
-            stackView.push(component, {
-                               "appName": model.name,
-                               "session": appModel.createSessionForApp(model.appid),
-                               "isResume": runningId === model.appid
-                           })
+            var name = model.name, id = model.appid
+            window.unlock(qsTr("open %1").arg(name), function() {
+                stackView.push(Qt.createComponent("StreamSegue.qml"), {
+                                   "appName": name,
+                                   "session": appModel.createSessionForApp(id),
+                                   "isResume": runningId === id
+                               })
+            })
         }
 
         onClicked: {

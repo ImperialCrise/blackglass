@@ -11,6 +11,7 @@
         <file>gui/SettingToggle.qml</file>
         <file>gui/SettingChoice.qml</file>
         <file>gui/main.qml</file>
+        <file>gui/MenuBar.qml</file>
         <file>gui/PcView.qml</file>
         <file>gui/AppView.qml</file>
         <file>gui/SettingsView.qml</file>

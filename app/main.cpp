@@ -61,6 +61,7 @@
 #include "utils.h"
 #include "gui/computermodel.h"
 #include "gui/appmodel.h"
+#include "backend/macdesk.h"
 #include "backend/autoupdatechecker.h"
 #include "backend/computermanager.h"
 #include "settings/formername.h"
@@ -1045,6 +1046,9 @@ int main(int argc, char *argv[])
 
     qmlRegisterSingletonType<LinkWaker>("LinkWaker", 1, 0, "LinkWaker",
                                         [](QQmlEngine*, QJSEngine*) -> QObject* { return new LinkWaker(); });
+
+    qmlRegisterSingletonType<MacDesk>("MacDesk", 1, 0, "MacDesk",
+                                      [](QQmlEngine*, QJSEngine*) -> QObject* { return new MacDesk(); });
 
     // Create the identity manager on the main thread
     IdentityManager::get();

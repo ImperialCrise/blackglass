@@ -85,6 +85,23 @@ Item {
             compare(streamSegueErrorDialog.opened, 0)
         }
 
+        function test_reglagesChangesDepuisLEncoche() {
+            stream()
+            segue.session.settingsChanged = true
+            segue.session.connectionLost = true
+            segue.session.sessionFinished(0)
+            verify(segue.reconnecting)
+            compare(segue.stageText, "Applying your settings…")
+            compare(reconnector.starts, 1)
+
+            // If the PC does not follow, it becomes an ordinary outage
+            answer().lose()
+            compare(segue.stageText, "Connection lost, bringing it back…")
+            answer().connectionStarted()
+            verify(!segue.reconnecting)
+            compare(streamSegueErrorDialog.text, "")
+        }
+
         function test_deconnexionVoulue() {
             stream()
             segue.session.sessionFinished(0)

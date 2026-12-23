@@ -4,11 +4,14 @@
 
 #include <QElapsedTimer>
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QNetworkProxy>
 #include <QQueue>
 #include <QSslConfiguration>
 #include <QSslSocket>
+#include <QStorageInfo>
 #include <QTimer>
 #include <QtEndian>
 
@@ -16,11 +19,11 @@
 
 // Same values as pc/companion/src/protocol.rs
 static const char VERSION_NUMBER = 1;
-static const char ROLE_LIVE = 0, ROLE_FILES = 1, ROLE_MOUSE = 2, ROLE_CLIPBOARD = 3;
+static const char ROLE_LIVE = 0, ROLE_FILES = 1, ROLE_MOUSE = 2, ROLE_CLIPBOARD = 3, ROLE_OUTBOX = 4;
 static const char HELLO = 0x01, SOUND = 0x02, VIDEO = 0x03, ALIVE = 0x04, CURSOR_MODE = 0x05;
 static const char FILE_BEGIN = 0x06, FILE_DATA = 0x07, FILE_END = 0x08, MOUSE = 0x09, USB_MOUSE_WANTED = 0x0a;
-static const char CLIP_BEGIN = 0x0b, CLIP_DATA = 0x0c;
-static const quint8 WANTED = 0x81, KEYFRAME = 0x82, CURSOR = 0x83, FILE_RESULT = 0x84, USB_MOUSE = 0x85, PC_STATE = 0x86, MIC_APP = 0x87;
+static const char CLIP_BEGIN = 0x0b, CLIP_DATA = 0x0c, ASK = 0x0d;
+static const quint8 WANTED = 0x81, KEYFRAME = 0x82, CURSOR = 0x83, FILE_RESULT = 0x84, USB_MOUSE = 0x85, PC_STATE = 0x86, MIC_APP = 0x87, NEWS = 0x88;
 static const quint8 HAS_CLIPBOARD = 1, IN_GAME = 2, MAKE_ROOM = 4;
 
 static const int RETRY_MS = 5000;
@@ -45,6 +48,24 @@ static QByteArray message(char kind, const QByteArray& content = QByteArray())
 static qint64 backlog(QSslSocket* socket)
 {
     return socket->bytesToWrite() + socket->encryptedBytesToWrite();
+}
+
+static QByteArray compact(const QJsonObject& object)
+{
+    return QJsonDocument(object).toJson(QJsonDocument::Compact);
+}
+
+QString RelayLink::safeName(const QString& name)
+{
+    QString safe;
+    for (const QChar letter : name.left(200)) {
+        safe += letter.category() == QChar::Other_Control || letter.category() == QChar::Other_Format || letter == '/' || letter == ':' || letter == '\\' ? QChar('_') : letter;
+    }
+    // A hidden file would arrive without being seen
+    while (safe.startsWith('.') || safe.startsWith(' ')) {
+        safe.remove(0, 1);
+    }
+    return safe.trimmed().isEmpty() ? QStringLiteral("file") : safe.trimmed();
 }
 
 bool RelayLink::isSignedBy(const QSslCertificate& certificate, const QSslCertificate& authority)
@@ -82,6 +103,7 @@ public:
         m_Tick = nullptr;
         dropFile();
         m_Files.clear();
+        inboxLost();
         drop(m_Mouse);
         clipLost();
         drop(m_Live);
@@ -148,6 +170,38 @@ public:
         m_ClipWaitingKind = kind;
         m_ClipWaiting = content;
         pushClip();
+    }
+
+    void setWishes(const QJsonObject& wishes)
+    {
+        m_Wishes = wishes;
+        if (m_Connected) {
+            m_Live->write(message(ASK, compact({{"wishes", m_Wishes}})));
+        }
+    }
+
+    void order(const QJsonObject& order)
+    {
+        if (m_Connected) {
+            m_Live->write(message(ASK, compact(order)));
+        }
+    }
+
+    void setInbox(const QString& folder, const std::function<void(const QString&)>& finish)
+    {
+        m_InboxFolder = folder;
+        m_FinishFile = finish;
+    }
+
+    void sayGoodbye()
+    {
+        if (m_Connected) {
+            order({{"goodbye", true}});
+            // stop() cuts without waiting: let this one leave first
+            QElapsedTimer timer;
+            timer.start();
+            while (m_Live != nullptr && backlog(m_Live) > 0 && timer.elapsed() < 300 && m_Live->waitForBytesWritten(100)) {}
+        }
     }
 
     void sendMouse(quint8 buttons, int x, int y, int wheel, int pan)
@@ -265,12 +319,25 @@ private:
             if (m_Events.connection) m_Events.connection(true);
             setCursorOnMac(m_CursorOnMac);
             setUsbMouseWanted(m_UsbMouseWanted);
+            setWishes(m_Wishes);
         }
         if (kind == WANTED && content.size() == 1) {
             if (m_Events.wanted) m_Events.wanted(content[0] & 1, content[0] & 2);
         }
         else if (kind == MIC_APP && content.size() <= 200) {
             if (m_Events.micApp) m_Events.micApp(QString::fromUtf8(content).simplified());
+        }
+        else if (kind == NEWS) {
+            const QJsonObject news = QJsonDocument::fromJson(content).object();
+            if (news["kind"] == "files") {
+                // Repeated while files are waiting: a lost link restores itself
+                if (m_Inbox == nullptr && news["count"].toInt() > 0 && m_Wishes["files"].toBool() && !m_InboxFolder.isEmpty()) {
+                    connectInbox();
+                }
+            }
+            else if (m_Events.news) {
+                m_Events.news(news);
+            }
         }
         else if (kind == KEYFRAME) {
             if (m_Events.keyframe) m_Events.keyframe();
@@ -298,6 +365,98 @@ private:
                 connectClip();
             }
         }
+    }
+
+    void connectInbox()
+    {
+        m_InboxBuffer.clear();
+        m_InboxProgress.start();
+        m_Inbox = open(ROLE_OUTBOX, [] {}, [this] { inboxLost(); });
+        connect(m_Inbox, &QIODevice::readyRead, this, [this] {
+            m_InboxProgress.start();
+            bool valid = true;
+            bool framed = read(m_Inbox, m_InboxBuffer, [this, &valid](quint8 kind, const QByteArray& content) {
+                valid = valid && inboxMessage(kind, content);
+            });
+            if (!framed || !valid) {
+                inboxLost();
+            }
+        });
+    }
+
+    bool inboxMessage(quint8 kind, const QByteArray& content)
+    {
+        if (kind == quint8(FILE_BEGIN) && content.size() > 9 && !m_Incoming.isOpen()) {
+            m_IncomingLeft = qFromLittleEndian<quint64>(content.constData());
+            m_IncomingName = RelayLink::safeName(QString::fromUtf8(content.mid(9)));
+            const QDir folder(m_InboxFolder);
+            const qint64 room = QStorageInfo(m_InboxFolder).bytesAvailable();
+            m_IncomingGood = m_IncomingLeft >= 0 && (room < 0 || m_IncomingLeft < room - 512LL * 1024 * 1024);
+            if (m_IncomingGood) {
+                m_Incoming.setFileName(folder.filePath(QString(".%1.blackglass").arg(m_IncomingName.left(80))));
+                m_IncomingGood = m_Incoming.open(QIODevice::WriteOnly | QIODevice::Truncate);
+            }
+            return true;
+        }
+        if (kind == quint8(FILE_DATA)) {
+            m_IncomingLeft -= content.size();
+            if (m_IncomingLeft < 0) {
+                return false;
+            }
+            m_IncomingGood = m_IncomingGood && m_Incoming.write(content) == content.size();
+            return true;
+        }
+        if (kind == quint8(FILE_END)) {
+            QString path;
+            m_IncomingGood = m_IncomingGood && m_IncomingLeft == 0 && m_Incoming.flush();
+            m_Incoming.close();
+            if (m_IncomingGood) {
+                if (m_FinishFile) {
+                    m_FinishFile(m_Incoming.fileName());
+                }
+                path = freePath(m_IncomingName);
+                m_IncomingGood = QFile::rename(m_Incoming.fileName(), path);
+            }
+            if (!m_IncomingGood) {
+                forgetIncoming();
+            }
+            m_Inbox->write(message(char(FILE_RESULT), QByteArray(1, m_IncomingGood)));
+            if (m_IncomingGood && m_Events.received) {
+                m_Events.received(path);
+            }
+            return true;
+        }
+        return true;
+    }
+
+    // Never over a file that is already there
+    QString freePath(const QString& name) const
+    {
+        const QDir folder(m_InboxFolder);
+        const QFileInfo about(name);
+        const QString base = about.completeBaseName().isEmpty() ? name : about.completeBaseName();
+        const QString end = about.suffix().isEmpty() || base == name ? QString() : "." + about.suffix();
+        QString path = folder.filePath(base + end);
+        for (int i = 2; QFileInfo::exists(path); i++) {
+            path = folder.filePath(QString("%1 %2%3").arg(base).arg(i).arg(end));
+        }
+        return path;
+    }
+
+    void forgetIncoming()
+    {
+        m_Incoming.close();
+        if (m_Incoming.fileName().endsWith(".blackglass")) {
+            m_Incoming.remove(); // only our own unfinished copy
+        }
+    }
+
+    void inboxLost()
+    {
+        if (m_Incoming.isOpen()) {
+            forgetIncoming();
+        }
+        drop(m_Inbox);
     }
 
     void connectClip()
@@ -375,6 +534,7 @@ private:
     {
         mouseLost();
         clipLost();
+        inboxLost();
         drop(m_Live);
         if (std::exchange(m_Connected, false)) {
             if (m_Events.wanted) m_Events.wanted(false, false);
@@ -404,6 +564,9 @@ private:
         }
         if (m_FileSocket != nullptr && m_FileProgress.elapsed() > FILE_STALL_MS) {
             finishFile(false);
+        }
+        if (m_Inbox != nullptr && m_InboxProgress.elapsed() > FILE_STALL_MS) {
+            inboxLost();
         }
     }
 
@@ -500,6 +663,17 @@ private:
     bool m_UsbMouseWanted = false;
     bool m_VideoBroken = true;
 
+    QJsonObject m_Wishes;
+    QSslSocket* m_Inbox = nullptr;
+    QByteArray m_InboxBuffer;
+    QElapsedTimer m_InboxProgress;
+    QString m_InboxFolder;
+    std::function<void(const QString&)> m_FinishFile;
+    QFile m_Incoming;
+    QString m_IncomingName;
+    qint64 m_IncomingLeft = 0;
+    bool m_IncomingGood = false;
+
     QQueue<Outgoing> m_Files;
     QSslSocket* m_FileSocket = nullptr;
     QByteArray m_FileBuffer;
@@ -579,4 +753,26 @@ void RelayLink::sendClip(int kind, const QByteArray& content)
 void RelayLink::sendMouse(quint8 buttons, int x, int y, int wheel, int pan)
 {
     post([this, buttons, x, y, wheel, pan] { m_Worker->sendMouse(buttons, x, y, wheel, pan); });
+}
+
+void RelayLink::setWishes(const QJsonObject& wishes)
+{
+    post([this, wishes] { m_Worker->setWishes(wishes); });
+}
+
+void RelayLink::order(const QJsonObject& order)
+{
+    post([this, order] { m_Worker->order(order); });
+}
+
+void RelayLink::setInbox(const QString& folder, std::function<void(const QString& path)> finish)
+{
+    post([this, folder, finish = std::move(finish)] { m_Worker->setInbox(folder, finish); });
+}
+
+void RelayLink::sayGoodbye()
+{
+    if (m_Thread.isRunning()) {
+        QMetaObject::invokeMethod(m_Worker, [this] { m_Worker->sayGoodbye(); }, Qt::BlockingQueuedConnection);
+    }
 }

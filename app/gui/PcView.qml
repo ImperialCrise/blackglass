@@ -155,12 +155,20 @@ FocusScope {
             return
         }
 
+        window.unlock(qsTr("open %1").arg(pc.name), function() { open(app, runningId === app.appid) })
+    }
+
+    function open(app, resume) {
+        // The PC may have gone while the user was putting a finger on the sensor
+        if (pcView.StackView.status !== StackView.Active || !appModel || !app) {
+            return
+        }
         memory.lastPc = pcUuid
         refreshMacPixels()
         stackView.push(Qt.createComponent("StreamSegue.qml"), {
                            "appName": app.name,
                            "session": appModel.createSessionForApp(app.appid),
-                           "isResume": runningId === app.appid
+                           "isResume": resume
                        })
     }
 
@@ -652,13 +660,16 @@ FocusScope {
             ModePicker {
                 width: (pickers.width - pickers.spacing) / 2
                 options: [
-                    { "glyph": "home", "text": qsTr("Home"), "detail": qsTr("Best quality"), "value": pcView.homeKbps },
-                    { "glyph": "away", "text": qsTr("Away"), "detail": qsTr("Lighter, for any network"), "value": pcView.awayKbps }
+                    { "glyph": "home", "text": qsTr("Automatic"), "detail": qsTr("Full at home, lighter away"), "value": "auto" },
+                    { "glyph": "away", "text": qsTr("Always light"), "detail": qsTr("For any network"), "value": "light" }
                 ]
-                value: StreamingPreferences.bitrateKbps
-                onPicked: function(kbps) {
-                    StreamingPreferences.autoAdjustBitrate = false
-                    StreamingPreferences.bitrateKbps = kbps
+                value: StreamingPreferences.bitrateKbps === pcView.awayKbps ? "light" : StreamingPreferences.lighterAway ? "auto" : ""
+                onPicked: function(quality) {
+                    StreamingPreferences.lighterAway = true
+                    if (quality === "light" || StreamingPreferences.bitrateKbps === pcView.awayKbps) {
+                        StreamingPreferences.autoAdjustBitrate = false
+                        StreamingPreferences.bitrateKbps = quality === "light" ? pcView.awayKbps : pcView.homeKbps
+                    }
                     StreamingPreferences.save()
                 }
             }

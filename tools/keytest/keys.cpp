@@ -99,6 +99,8 @@ int main()
     keys.expect("Option + Left: previous word, without opening the menu", "+Alt +Ctrl -Alt +Left -Left -Ctrl");
     keys.press(cmd); keys.press(SDL_SCANCODE_A, SDLK_q); keys.release(SDL_SCANCODE_A, SDLK_q); keys.release(cmd);
     keys.expect("Cmd + Q on a French keyboard: close", "+Ctrl +Alt -Ctrl +F4 -F4 -Alt");
+    keys.press(cmd); keys.press(SDL_SCANCODE_F4); keys.release(SDL_SCANCODE_F4); keys.release(cmd);
+    keys.expect("Cmd + F4: close too", "+Ctrl +Alt -Ctrl +F4 -F4 -Alt");
     keys.press(cmd); keys.press(SDL_SCANCODE_LSHIFT); keys.press(SDL_SCANCODE_W, SDLK_z); keys.release(SDL_SCANCODE_W, SDLK_z); keys.release(SDL_SCANCODE_LSHIFT); keys.release(cmd);
     keys.expect("Cmd + Shift + Z", "+Ctrl +Shift +W -W -Shift -Ctrl");
     keys.press(SDL_SCANCODE_RALT); keys.press(SDL_SCANCODE_E, SDLK_e); keys.release(SDL_SCANCODE_E, SDLK_e); keys.release(SDL_SCANCODE_RALT);

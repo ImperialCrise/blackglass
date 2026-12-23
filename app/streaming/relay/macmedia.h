@@ -51,6 +51,15 @@ public:
 
     static QString screenshotFolder();
     static bool isScreenshot(const QString& path);
+    // In dBm, 0 when this interface is not the Wi-Fi. slow: on the crowded 2.4 GHz band.
+    static int wifiSignal(const QString& interface, bool vpn, bool* slow);
+    // As a browser does for what it downloads, so that macOS checks it before opening
+    static void markDownloaded(const QString& path);
+    static void showInFinder(const QString& path);
+    enum class SettingsPane { Battery, Trackpad, AirDrop };
+    static void openSettings(SettingsPane pane);
+    // In the corner of the Mac, when one is not looking at the PC. macOS asks for the permission the first time.
+    static void notify(const QString& title, const QString& text);
     static void chooseFiles(SDL_Window* window, std::function<void(const QStringList&)> chosen);
 
 private:

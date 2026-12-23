@@ -32,6 +32,24 @@ static QImage onDesktop(NotchMenu& menu, double notch = 0)
     return image;
 }
 
+static QImage someCover()
+{
+    QImage cover(160, 160, QImage::Format_RGB32);
+    QPainter painter(&cover);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QLinearGradient dusk(0, 0, 160, 160);
+    dusk.setColorAt(0, QColor("#ff9a5a"));
+    dusk.setColorAt(0.5, QColor("#d2447a"));
+    dusk.setColorAt(1, QColor("#3a1c71"));
+    painter.fillRect(cover.rect(), dusk);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor("#ffe2a8"));
+    painter.drawEllipse(QPointF(96, 66), 30, 30);
+    painter.setBrush(QColor("#1c0f3a"));
+    painter.drawPolygon(QPolygonF({{0, 160}, {52, 84}, {92, 132}, {116, 104}, {160, 160}}));
+    return cover;
+}
+
 int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
@@ -53,6 +71,7 @@ int main(int argc, char** argv)
     for (int i = 0; i < 30; i++) menu.advance(1 / 60.0);
     onDesktop(menu).save(dir + "notch-0-peek.png");
 
+    menu.setBattery(82, false);
     menu.open();
     int frame = 0;
     for (; frame < 10; frame++) menu.advance(1 / 60.0);
@@ -113,6 +132,13 @@ int main(int argc, char** argv)
     menu.toggleMore(); run(12); onDesktop(menu, 162).save(dir + "notch-9-growing.png");
     run(120); onDesktop(menu, 162).save(dir + "notch-9-whole.png");
     std::printf("whole menu at rest: %s\n", menu.isAnimating() ? "still moving" : "still");
+    menu.setBattery(64, true); run(60); onDesktop(menu, 162).save(dir + "notch-battery-plugged.png");
+    menu.setBattery(8, false); run(90); onDesktop(menu, 162).save(dir + "notch-battery-low.png");
+    std::printf("battery at rest: %s\n", menu.isAnimating() ? "still moving" : "still");
+    menu.setBattery(17, false); run(90); onDesktop(menu, 162).save(dir + "notch-battery-soon.png");
+    menu.setBattery(100, true); run(90); onDesktop(menu, 162).save(dir + "notch-battery-full.png");
+    menu.setBattery(-1, false); run(30); onDesktop(menu, 162).save(dir + "notch-battery-none.png");
+    menu.setBattery(82, false);
     menu.close(); run(60); menu.setTucked(true); run(60); onDesktop(menu, 162).save(dir + "notch-9-tucked.png");
     menu.setTucked(false); run(90);
 
@@ -158,6 +184,92 @@ int main(int argc, char** argv)
     menu.setStatus(status);
     menu.announceMode();
     run(150); onDesktop(menu, 162).save(dir + "notch-j-mode-desktop.png");
+
+    // The settings page
+    menu.hideNow();
+    status = {"Gaming PC", "2560 × 1664, 60 fps", true, false, false, true, true, true, false, true};
+    status.fps = 60;
+    status.canSharpText = true;
+    status.tuning.bitrate = 80;
+    menu.setAdvice([](const NotchMenu::Tuning& tuning) { return tuning.fps > 60 ? 80 : tuning.fps == 60 ? 60 : 30; });
+    menu.setStatus(status);
+    for (int value : samples) menu.addLatency(value);
+    run(90); menu.open(); run(90);
+    menu.pointerMoved(menu.centerOf(NotchMenu::Action::OpenSettings));
+    run(30); onDesktop(menu, 162).save(dir + "notch-k-link.png");
+    menu.openSettings(); run(9); onDesktop(menu, 162).save(dir + "notch-l-turning.png");
+    run(90); onDesktop(menu, 162).save(dir + "notch-m-settings.png");
+    std::printf("settings at rest: %s\n", menu.isAnimating() ? "still moving" : "still");
+    menu.tune(NotchMenu::Action::Fps120);
+    const QPointF slider = menu.centerOf(NotchMenu::Action::Bitrate) + QPointF(110, 20);
+    menu.pointerPressed(slider); run(60); onDesktop(menu, 162).save(dir + "notch-n-changing.png");
+    menu.pointerReleased(slider); menu.pointerMoved(QPointF(5, 5)); run(60); onDesktop(menu, 162).save(dir + "notch-o-changed.png");
+    std::printf("draft at rest: %s\n", menu.isAnimating() ? "still moving" : "still");
+    menu.close(); menu.showWork(phrase("Applying…"), phrase("%1 Mbps").arg(105) + ", " + phrase("%1 fps").arg(120));
+    run(70); onDesktop(menu, 162).save(dir + "notch-p-applying.png");
+    menu.finishWork(phrase("All set"), phrase("%1 Mbps").arg(105) + ", " + phrase("%1 fps").arg(120));
+    run(26); onDesktop(menu, 162).save(dir + "notch-q-check.png");
+    run(120); onDesktop(menu, 162).save(dir + "notch-r-done.png");
+    std::printf("work at rest: %s\n", menu.isAnimating() ? "still moving" : "still");
+
+    // What plays on the PC
+    menu.close(); menu.hideNow();
+    PcMusic music {"Spotify", "Midnight Drive", "The Long Way Home", someCover(), true, true, true, 83, 225};
+    status = {"Gaming PC", "2560 × 1664, 60 fps", true, false, false, true, true, true, false, true};
+    status.fps = 60;
+    menu.setStatus(status);
+    menu.setMusic(music);
+    run(120); onDesktop(menu, 162).save(dir + "notch-s-music-island.png");
+    menu.showCard({NotchCard::Kind::Music, music.app, music.title, music.artist, music.cover, {}});
+    run(150); onDesktop(menu, 162).save(dir + "notch-t-music-card.png");
+    std::printf("music card at rest: %s, %d bars\n", menu.isAnimating() ? "still moving" : "still", int(menu.bars().bars.size()));
+    menu.close(); run(120);
+    menu.open(); run(120); menu.pointerMoved(menu.centerOf(NotchMenu::Action::NextTrack)); run(20);
+    onDesktop(menu, 162).save(dir + "notch-u-music-menu.png");
+    menu.pointerMoved(QPointF(5, 5)); menu.toggleMore(); run(120); onDesktop(menu, 162).save(dir + "notch-v-music-whole.png");
+    std::printf("menu with music at rest: %s\n", menu.isAnimating() ? "still moving" : "still");
+    menu.setMusic({}); run(9); onDesktop(menu, 162).save(dir + "notch-v-music-gone.png");
+    run(120); std::printf("music gone at rest: %s\n", menu.isAnimating() ? "still moving" : "still");
+    menu.close(); run(60);
+
+    // News of the PC
+    QImage logo(48, 48, QImage::Format_RGB32);
+    logo.fill(QColor("#5865f2"));
+    const struct { const char* name; NotchCard card; } cards[] = {
+        {"notification", {NotchCard::Kind::Notification, "Discord", "Sam", "Are you coming tonight? We start at nine, and bring the big speaker if you still have it at home", logo, {}}},
+        {"notification-short", {NotchCard::Kind::Notification, "Calendar", "Team lunch in 15 minutes", "", {}, {}}},
+        {"done", {NotchCard::Kind::Done, "", phrase("Download finished"), "summer-holidays-2026.zip", {}, {}}},
+        {"file", {NotchCard::Kind::File, "", phrase("%1 arrived from the PC").arg("report.pdf"), phrase("In your Downloads. Click to show it"), {}, "x"}},
+        {"clip", {NotchCard::Kind::Clip, "", phrase("Clip saved"), phrase("In Movies, folder Blackglass. Click to show it"), someCover(), "x"}},
+        {"airdrop", {NotchCard::Kind::AirDrop, "", phrase("AirDrop makes the picture stutter"), phrase("Click to turn it off in the settings of the Mac"), {}, {}}},
+    };
+    for (const auto& one : cards) {
+        menu.showCard(one.card);
+        run(130); onDesktop(menu, 162).save(dir + "notch-w-" + one.name + ".png");
+        menu.close(); run(60);
+    }
+
+    // How the PC is doing, then something wrong on the way
+    status.health = {23, 61, 64, 21.4, 61.4, "Ryzen 7 7700X", "GeForce RTX 4070"};
+    status.hostMs = 3.1; status.decodeMs = 2.4;
+    StreamFacts facts;
+    facts.latency = 5; facts.fps = 60; facts.hostMs = 3.1; facts.decodeMs = 2.4;
+    status.verdict = diagnose(facts);
+    menu.setStatus(status);
+    menu.open(); run(120);
+    menu.pointerMoved(menu.centerOf(NotchMenu::Action::OpenHealth)); run(30); onDesktop(menu, 162).save(dir + "notch-x-health-link.png");
+    menu.openHealth(); run(200); menu.pointerMoved(QPointF(5, 5)); run(30); onDesktop(menu, 162).save(dir + "notch-y-health.png");
+    std::printf("health at rest: %s\n", menu.isAnimating() ? "still moving" : "still");
+    facts.lostOnTheWay = 6; facts.wifiSignal = -78; facts.latency = 44;
+    status.verdict = diagnose(facts); status.lost = 6; status.health.degrees = 83;
+    menu.setStatus(status);
+    for (int i = 0; i < 28; i++) menu.addLatency(20 + (i * 37) % 45);
+    menu.pointerMoved(menu.centerOf(NotchMenu::Action::FixIt)); run(90); onDesktop(menu, 162).save(dir + "notch-z-health-slow.png");
+    { StreamFacts wifi = facts; wifi.airDrop = true; NotchMenu::Status cut = status; cut.verdict = diagnose(wifi); menu.setStatus(cut); run(60);
+      onDesktop(menu, 162).save(dir + "notch-z-health-airdrop.png"); menu.setStatus(status); }
+    menu.proposeFix(status.verdict.fix); menu.pointerMoved(QPointF(5, 5)); run(120); onDesktop(menu, 162).save(dir + "notch-z-proposed.png");
+    std::printf("fix proposed at rest: %s, %d Mbps\n", menu.isAnimating() ? "still moving" : "still", menu.draft().bitrate);
+    menu.close(); run(60);
 
     QElapsedTimer timer;
     timer.start();

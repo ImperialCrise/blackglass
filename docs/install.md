@@ -117,6 +117,7 @@ The wake signal does not travel through a VPN. Something that stays on at home h
 
 | What you see | What to do |
 |---|---|
+| The picture stutters although the connection is fast | AirDrop and AirPlay make the Mac leave the Wi-Fi for a moment, twice a second. Blackglass tells you when it happens. Turn off AirDrop and AirPlay Receiver in **System Settings → General → AirDrop & Handoff**, or plug in a network cable. |
 | The PC does not appear | Allow Blackglass in **System Settings → Privacy & Security → Local Network**, then add the PC by its IP address. Public and guest Wi-Fi networks often block devices from seeing each other. |
 | The picture stutters | Turn off **Low Power Mode** on the Mac: it halves the frame rate. Then lower the bitrate. Prefer 5 GHz Wi-Fi, and a cable on the PC. |
 | Text looks blurry | Turn on **Sharp text (4:4:4)** and pick **Whole screen**. In Windows, choose the scaling you like: 150 % suits a MacBook. |

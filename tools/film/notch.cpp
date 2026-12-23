@@ -32,6 +32,7 @@ public:
         status.screenshots = true;
         menu.setStatus(status);
         menu.setNotch(162, 32);
+        menu.setBattery(82, false);
         for (int value : {4, 5, 4, 4, 6, 5, 4, 9, 5, 4, 4, 5, 4, 7, 4, 4, 5, 4, 11, 6, 4, 4, 5, 4, 4, 5, 4, 4}) menu.addLatency(value);
         for (int i = 0; i < 120; i++) menu.advance(1 / 60.0);
     }

@@ -5,6 +5,7 @@ import QtQuick.Window
 import QtQuick.Controls.Material
 
 import ComputerManager 1.0
+import MacDesk 1.0
 import StreamingPreferences 1.0
 import SystemProperties 1.0
 import SdlGamepadKeyNavigation 1.0
@@ -39,9 +40,114 @@ ApplicationWindow {
         SdlGamepadKeyNavigation.enable()
     }
 
+    // Closed by hand, while the menu bar keeps the app
+    property bool putAway: false
+    readonly property var menuBarItem: menuBar.item
+    readonly property bool staysInMenuBar: SystemProperties.isDarwin && isGuiLaunch && StreamingPreferences.menuBarIcon
+    readonly property bool streaming: stackView.currentItem instanceof StreamSegue
+
+    onClosing: function(close) {
+        if (staysInMenuBar && !MacDesk.quitting && !streaming) {
+            close.accepted = false
+            putAway = true
+            window.hide()
+        }
+    }
+
+    function comeBack() {
+        putAway = false
+        window.show()
+        window.raise()
+        window.requestActivate()
+    }
+
+    // A click on the Dock
+    Connections {
+        target: Qt.application
+        enabled: window.putAway && !loginDelay.running
+        function onStateChanged() {
+            if (Qt.application.state === Qt.ApplicationActive) {
+                window.comeBack()
+            }
+        }
+    }
+
+    // macOS makes the app active as it opens it: that is not someone asking for it
+    Timer { id: loginDelay; interval: 6000 }
+
+    Loader {
+        id: menuBar
+        active: window.staysInMenuBar
+        source: "MenuBar.qml"
+        onLoaded: {
+            item.home = Qt.binding(function() { return stackView.depth > 0 ? stackView.get(0) : null })
+            item.visible = Qt.binding(function() { return !window.streaming })
+        }
+        Connections {
+            target: menuBar.item
+            function onShowWanted() { window.comeBack() }
+            // Connecting starts from the first page, whatever was left open
+            function onHomeWanted() {
+                window.comeBack()
+                if (stackView.depth > 1) {
+                    stackView.pop(null, StackView.Immediate)
+                }
+            }
+            // The PC is only watched while someone looks
+            function onOpened() {
+                menuBarRest.stop()
+                if (!window.pollingActive) {
+                    ComputerManager.startPolling()
+                    window.pollingActive = true
+                }
+            }
+            function onClosed() { menuBarRest.restart() }
+        }
+    }
+
+    Timer {
+        id: menuBarRest
+        interval: 3000
+        onTriggered: {
+            if (!window.visible && window.pollingActive && !window.streaming) {
+                ComputerManager.stopPollingAsync()
+                window.pollingActive = false
+            }
+        }
+    }
+
+    // Touch ID or the password of the Mac, if asked for in the settings. then() is only called if it is really the user.
+    property var afterUnlock: null
+    function unlock(reason, then) {
+        if (!StreamingPreferences.touchId || !MacDesk.canAuthenticate) {
+            then()
+            return
+        }
+        var asking = afterUnlock !== null
+        afterUnlock = then
+        if (!asking) {
+            MacDesk.authenticate(reason)
+        }
+    }
+
+    Connections {
+        target: MacDesk
+        function onAuthenticated(allowed) {
+            var then = window.afterUnlock
+            window.afterUnlock = null
+            if (allowed && then) {
+                then()
+            }
+        }
+    }
+
     Component.onCompleted: {
         // Show the window according to the user's preferences
-        if (SystemProperties.hasDesktopEnvironment) {
+        if (staysInMenuBar && MacDesk.openedByLogin) {
+            putAway = true
+            loginDelay.start()
+        }
+        else if (SystemProperties.hasDesktopEnvironment) {
             if (StreamingPreferences.uiDisplayMode == StreamingPreferences.UI_MAXIMIZED) {
                 window.showMaximized()
             }
@@ -144,7 +250,7 @@ ApplicationWindow {
                 goBack()
             }
             else {
-                Qt.quit()
+                window.close()
             }
         }
 
@@ -157,7 +263,7 @@ ApplicationWindow {
                 goBack()
             }
             else {
-                Qt.quit()
+                window.close()
             }
         }
 

@@ -1,15 +1,25 @@
 #include "videodemo.h"
 
+#include "cliprecorder.h"
 #include "ffmpeg-renderers/renderer.h"
 #include "ffmpeg-renderers/vt.h"
 #include "streaming/menu/notchlayer.h"
 #include "streaming/streamutils.h"
+
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QProcess>
+#include <QRegularExpression>
 
 #include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <thread>
+#include <vector>
+
+#include <CoreVideo/CoreVideo.h>
 
 namespace {
 
@@ -39,6 +49,25 @@ AVFrame* makeFrame(int width, int height, int index)
     memset(frame->data[1], 140, (size_t)frame->linesize[1] * height);
     memset(frame->data[2], 110, (size_t)frame->linesize[2] * height);
     return frame;
+}
+
+// How bright the middle of the screen is, 0 when it cannot be seen
+int brightness(const char* name, Uint32 afterMs)
+{
+    for (const Uint32 end = SDL_GetTicks() + afterMs; !SDL_TICKS_PASSED(SDL_GetTicks(), end);) {
+        SDL_Event event;
+        SDL_WaitEventTimeout(&event, 10);
+    }
+    const QString path = QString("build/video-%1.png").arg(name);
+    QProcess::execute("screencapture", {"-x", path});
+    const QImage image(path);
+    if (image.isNull()) {
+        return 0;
+    }
+    // A plain area average: the light bar may be anywhere
+    const QImage point = image.copy(image.width() / 4, image.height() / 4, image.width() / 2, image.height() / 2)
+                             .scaled(1, 1, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    return qGray(point.pixel(0, 0));
 }
 
 struct Phase
@@ -124,6 +153,79 @@ int play(IFFmpegRenderer* renderer, const Phase& phase, NotchLayer* island = nul
 
 }
 
+// A few seconds of an invented game, through the same recorder, then read back
+static bool testClip()
+{
+    std::atomic<bool> saved {false};
+    QString film;
+    QImage picture;
+    Uint32 asked = 0, savedIn = 0;
+    {
+        ClipRecorder clips;
+        clips.setRunning(true);
+        const Uint32 start = SDL_GetTicks();
+        std::vector<int16_t> sound(240 * 2);
+        for (int i = 0; SDL_GetTicks() - start < 5000; i++) {
+            AVFrame* frame = makeFrame(2560, 1600, i);
+            CVPixelBufferRef pixels = nullptr;
+            CVPixelBufferCreate(nullptr, 2560, 1600, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, nullptr, &pixels);
+            CVPixelBufferLockBaseAddress(pixels, 0);
+            for (int y = 0; y < 1600; y++) {
+                memcpy((uint8_t*)CVPixelBufferGetBaseAddressOfPlane(pixels, 0) + y * CVPixelBufferGetBytesPerRowOfPlane(pixels, 0),
+                       frame->data[0] + y * frame->linesize[0], 2560);
+            }
+            memset(CVPixelBufferGetBaseAddressOfPlane(pixels, 1), 128, CVPixelBufferGetBytesPerRowOfPlane(pixels, 1) * 800);
+            CVPixelBufferUnlockBaseAddress(pixels, 0);
+            ClipRecorder::addPicture(pixels);
+            CVPixelBufferRelease(pixels);
+            av_frame_free(&frame);
+            for (int packet = 0; packet < 3; packet++) {
+                for (size_t s = 0; s < sound.size(); s++) {
+                    sound[s] = int16_t((s / 2 % 100 < 50 ? 1 : -1) * 4000);
+                }
+                ClipRecorder::addSound(sound.data(), 240, 2, false);
+            }
+            SDL_Delay(12);
+        }
+        SDL_Delay(300);
+        const bool ready = clips.hasClip();
+        clips.setRunning(false);
+        asked = SDL_GetTicks();
+        clips.save([&](const QString& path, const QImage& shown) {
+            film = path;
+            picture = shown;
+            savedIn = SDL_GetTicks() - asked;
+            saved = true;
+        });
+        // The end of the recorder waits for the film
+        printf("Clip: %s\n", ready ? "ready" : "nothing recorded");
+    }
+    // The film as another program sees it: its length, and both tracks
+    QProcess about;
+    about.setProcessChannelMode(QProcess::MergedChannels);
+    about.start("/usr/bin/avmediainfo", {film});
+    about.waitForFinished();
+    const QByteArray tracks = about.readAll();
+    printf("Clip: %s, %lld kB, saved in %u ms, picture %dx%d, middle %d\n%s\n", qPrintable(film), QFileInfo(film).size() / 1024, savedIn,
+           picture.width(), picture.height(),
+           picture.isNull() ? 0 : qGray(picture.pixel(picture.width() / 2, picture.height() / 2)), tracks.constData());
+    // The invented sound has holes: it still has to last as long as the picture
+    double longest = 0, shortest = 1e9;
+    int lengths = 0;
+    QRegularExpressionMatchIterator found = QRegularExpression("Duration: ([0-9.]+) seconds").globalMatch(QString::fromUtf8(tracks));
+    while (found.hasNext()) {
+        const double length = found.next().captured(1).toDouble();
+        longest = std::max(longest, length);
+        shortest = std::min(shortest, length);
+        lengths++;
+    }
+    printf("Clip: %d lengths, from %.2f to %.2f s\n", lengths, shortest, longest);
+    const bool together = lengths == 3 && longest - shortest < 0.3;
+    QFile::copy(film, "build/clip.mp4");
+    picture.save("build/clip.png");
+    return saved && !film.isEmpty() && QFileInfo(film).size() > 20000 && !picture.isNull() && together;
+}
+
 int runVideoDemo()
 {
     if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
@@ -188,11 +290,48 @@ int runVideoDemo()
         }
     }
 
-    // As when the decoder is recreated during a session
+    // As when the settings change during a session: the last image stays until the new engine draws
     {
+        NotchLayer layer(window);
         std::unique_ptr<IFFmpegRenderer> renderer(VTMetalRendererFactory::createRenderer(false));
-        passed = renderer->initialize(&params) && play(renderer.get(), {"Restart", 1280, 800, 1, 0}) >= FRAMES / 3 && passed;
+        passed = renderer->initialize(&params) && play(renderer.get(), {"Before new settings", 1280, 800, 1, 0}) >= FRAMES / 3 && passed;
+        const int live = brightness("live", 100);
+        layer.freezePicture();
+        renderer.reset();
+        layer.holdPicture();
+        const int frozen = brightness("frozen", 1200);
+        renderer.reset(VTMetalRendererFactory::createRenderer(false));
+        const bool started = renderer->initialize(&params);
+        layer.holdPicture();
+        const int held = brightness("held", 300);
+        layer.releasePicture();
+        passed = started && play(renderer.get(), {"Restart", 1280, 800, 1, 0}) >= FRAMES / 3 && passed;
+        const int back = brightness("back", 100);
+        printf("Brightness: live %d, frozen %d, new engine %d, back %d\n", live, frozen, held, back);
+        if (live > 0) { // 0: this machine does not let us look at the screen
+            passed = passed && frozen > live / 4 && frozen < live && held > live / 4 && back > live * 3 / 4;
+        }
     }
+
+    // As when the PC refuses the new settings: everything closes while the last image is still held
+    {
+        SDL_Window* refused = SDL_CreateWindow("Refused", 100, 100, 1280, 800, SDL_WINDOW_ALLOW_HIGHDPI | StreamUtils::getPlatformWindowFlags());
+        DECODER_PARAMETERS its = params;
+        its.window = refused;
+        {
+            NotchLayer layer(refused);
+            std::unique_ptr<IFFmpegRenderer> renderer(VTMetalRendererFactory::createRenderer(false));
+            passed = renderer->initialize(&its) && passed;
+            layer.freezePicture();
+            renderer.reset();
+            layer.holdPicture();
+        }
+        SDL_DestroyWindow(refused);
+        SDL_PumpEvents();
+        printf("Closed while the image was held\n");
+    }
+
+    passed = testClip() && passed;
 
     SDL_DestroyWindow(window);
     SDL_QuitSubSystem(SDL_INIT_VIDEO);

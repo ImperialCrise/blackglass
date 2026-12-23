@@ -13,11 +13,12 @@ Item {
     }
 
     function onSessionCreated(appName, session) {
-        var component = Qt.createComponent("StreamSegue.qml")
-        stackView.push(component, {
-            "appName": appName,
-            "session": session,
-            "quitAfter": true
+        window.unlock(qsTr("open %1").arg(appName), function() {
+            stackView.push(Qt.createComponent("StreamSegue.qml"), {
+                "appName": appName,
+                "session": session,
+                "quitAfter": true
+            })
         })
     }
 

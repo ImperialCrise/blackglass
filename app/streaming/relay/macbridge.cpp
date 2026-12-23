@@ -4,7 +4,10 @@
 #include "SDL_compat.h"
 #include "streaming/input/input.h"
 
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QSettings>
+#include <QStandardPaths>
 
 #include <utility>
 
@@ -56,6 +59,11 @@ MacBridge::MacBridge(const QString& host, const RelayLink::Identity& identity, S
         if (!connected) {
             m_Cursor = -1;
             m_MakeRoom = false;
+            QMutexLocker locker(&m_NewsLock);
+            m_MusicChanged = m_MusicChanged || !m_Music.isEmpty();
+            m_Music = {};
+            m_Health = {};
+            m_MusicHeard = false;
         }
         wakeMainLoop();
     };
@@ -96,6 +104,10 @@ MacBridge::MacBridge(const QString& host, const RelayLink::Identity& identity, S
         }
         wakeMainLoop();
     };
+    link.news = [this](const QJsonObject& news) { hear(news); };
+    link.received = [this](const QString& path) {
+        showCard({NotchCard::Kind::File, {}, phrase("%1 arrived from the PC").arg(path.section('/', -1)), phrase("In your Downloads. Click to show it"), {}, path});
+    };
     link.file = [this](const QString& name, bool screenshot, bool sent) {
         notice(!sent ? phrase("%1 did not reach the PC").arg(name)
                      : screenshot ? phrase("Screenshot ready to paste in Windows")
@@ -106,6 +118,8 @@ MacBridge::MacBridge(const QString& host, const RelayLink::Identity& identity, S
     m_Media = std::make_unique<MacMedia>(media);
     m_Link->setUsbMouseWanted(options.usbMouse);
     m_Link->setClipboardShared(options.clipboard);
+    m_Link->setInbox(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation), MacMedia::markDownloaded);
+    tellWishes();
     m_Link->start();
     if (setting(SCREENSHOT_SETTING, true)) {
         setScreenshots(true);
@@ -212,6 +226,135 @@ void MacBridge::tick()
             m_Input->setUsbMouse(nullptr);
         }
     }
+}
+
+void MacBridge::tellWishes()
+{
+    m_Link->setWishes({{"music", m_Options.music}, {"notifications", m_Options.notifications}, {"finished", m_Options.finished},
+                       {"files", true}, {"lock", m_Options.lock}, {"health", m_HealthWatched}});
+}
+
+static QImage pictureIn(const QJsonValue& value)
+{
+    const QImage picture = QImage::fromData(QByteArray::fromBase64(value.toString().toLatin1()));
+    return picture.width() <= 1024 && picture.height() <= 1024 ? picture : QImage();
+}
+
+// In the link thread. What it says is shown and forgotten, never written anywhere.
+void MacBridge::hear(const QJsonObject& news)
+{
+    const QString kind = news["kind"].toString();
+    const auto text = [&news](const char* name) { return news[QLatin1String(name)].toString().left(300).simplified(); };
+    if (kind == "music") {
+        PcMusic music;
+        music.app = text("app");
+        music.title = text("title");
+        music.artist = text("artist");
+        music.playing = news["playing"].toBool();
+        music.next = news["next"].toBool();
+        music.previous = news["previous"].toBool();
+        music.position = news["position"].toDouble();
+        music.duration = news["duration"].toDouble();
+        music.cover = pictureIn(news["cover"]);
+        bool fresh;
+        {
+            QMutexLocker locker(&m_NewsLock);
+            fresh = m_MusicHeard && !music.isEmpty() && music.playing && !music.isSameTrack(m_Music);
+            m_MusicHeard = m_MusicChanged = true;
+            m_Music = music;
+        }
+        if (fresh) {
+            showCard({NotchCard::Kind::Music, music.app, music.title, music.artist, music.cover, {}});
+        }
+        wakeMainLoop();
+    }
+    else if (kind == "health") {
+        PcHealth health;
+        health.processor = news["processor"].toInt(-1);
+        health.graphics = news["graphics"].toInt(-1);
+        health.degrees = news["degrees"].toInt(-1);
+        health.memory = news["memory"][0].toDouble(-1);
+        health.memoryTotal = news["memory"][1].toDouble();
+        health.processorName = text("processorName");
+        health.graphicsName = text("graphicsName");
+        QMutexLocker locker(&m_NewsLock);
+        m_Health = health;
+    }
+    else if (kind == "notification") {
+        showCard({NotchCard::Kind::Notification, text("app"), text("title"), text("text"), pictureIn(news["logo"]), {}});
+    }
+    else if (kind == "finished") {
+        const QString what = news["what"].toString();
+        showCard({NotchCard::Kind::Done, {}, what == "download" ? phrase("Download finished") : what == "game" ? phrase("Game ready to play") : phrase("The PC is done"),
+                  text("name"), {}, {}});
+    }
+    else if (kind == "folder") {
+        notice(phrase("Folders cannot be sent, zip them first"));
+    }
+}
+
+void MacBridge::showCard(const NotchCard& card)
+{
+    static const int MOST = 4;
+    if (m_InBackground && card.kind != NotchCard::Kind::Music) {
+        MacMedia::notify(card.source.isEmpty() ? card.title : card.source + ": " + card.title, card.detail);
+        return;
+    }
+    {
+        QMutexLocker locker(&m_NewsLock);
+        // Skipping through tracks: only the last one matters
+        for (int i = m_Cards.size() - 1; i >= 0 && card.kind == NotchCard::Kind::Music; i--) {
+            if (m_Cards[i].kind == NotchCard::Kind::Music) {
+                m_Cards.removeAt(i);
+            }
+        }
+        m_Cards.append(card);
+        if (m_Cards.size() > MOST) {
+            m_Cards.removeFirst();
+        }
+    }
+    wakeMainLoop();
+}
+
+bool MacBridge::takeCard(NotchCard& card)
+{
+    QMutexLocker locker(&m_NewsLock);
+    if (m_Cards.isEmpty()) {
+        return false;
+    }
+    card = m_Cards.takeFirst();
+    return true;
+}
+
+bool MacBridge::takeMusic(PcMusic& music)
+{
+    QMutexLocker locker(&m_NewsLock);
+    music = m_Music;
+    return std::exchange(m_MusicChanged, false);
+}
+
+void MacBridge::orderMusic(Player order)
+{
+    m_Link->order({{"music", order == Player::Toggle ? "toggle" : order == Player::Next ? "next" : "previous"}});
+}
+
+void MacBridge::watchHealth(bool watched)
+{
+    if (watched != m_HealthWatched) {
+        m_HealthWatched = watched;
+        tellWishes();
+    }
+}
+
+PcHealth MacBridge::health()
+{
+    QMutexLocker locker(&m_NewsLock);
+    return m_Health;
+}
+
+void MacBridge::sayGoodbye()
+{
+    m_Link->sayGoodbye();
 }
 
 QString MacBridge::takeNotice()

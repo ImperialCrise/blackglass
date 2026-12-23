@@ -15,6 +15,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  live-change:
+    name: Test new settings without disconnecting
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 1
+      - run: bash tools/livechange/run.sh
+
   build:
     runs-on: macos-26
     timeout-minutes: 45
@@ -33,7 +45,9 @@ jobs:
 
       - name: Test the reconnection
         timeout-minutes: 2
-        run: qmltestrunner -platform offscreen -import tools/reconnecttest/imports -input tools/reconnecttest/tst_reconnect.qml
+        run: |
+          qmltestrunner -platform offscreen -import tools/reconnecttest/imports -input tools/reconnecttest/tst_reconnect.qml
+          qmltestrunner -platform offscreen -import tools/preview/mocks -input tools/windowtest/tst_window.qml
 
       - name: Build
         run: bash scripts/build-mac.sh
@@ -72,7 +86,7 @@ jobs:
           QT_QUICK_CONTROLS_MATERIAL_PRIMARY: '#3F51B5'
         run: |
           mkdir -p build/screens
-          for view in on several off empty pairing add settings0 settings2 settings4 settings5; do
+          for view in on several off empty pairing add settings0 settings2 settings4 settings5 settings6; do
             # macOS has no timeout command: a stuck view stops after 20 seconds
             perl -e 'alarm 20; exec @ARGV' qml -I tools/preview/mocks tools/preview/Preview.qml -- $view build/screens/$view.png 2>&1 | grep -v 'Cannot open\|BusyIndicator' || true
             test -s build/screens/$view.png

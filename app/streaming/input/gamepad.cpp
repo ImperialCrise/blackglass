@@ -875,6 +875,26 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
     }
 }
 
+void SdlInputHandler::reconnectGamepads()
+{
+    // As if they were unplugged, then plugged back in
+    SDL_ControllerDeviceEvent event = {};
+    event.type = SDL_CONTROLLERDEVICEREMOVED;
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        if (m_GamepadState[i].controller != nullptr) {
+            event.which = m_GamepadState[i].jsId;
+            handleControllerDeviceEvent(&event);
+        }
+    }
+    event.type = SDL_CONTROLLERDEVICEADDED;
+    for (int i = 0; i < SDL_NumJoysticks(); i++) {
+        if (SDL_IsGameController(i)) {
+            event.which = i;
+            handleControllerDeviceEvent(&event);
+        }
+    }
+}
+
 void SdlInputHandler::handleJoystickArrivalEvent(SDL_JoyDeviceEvent* event)
 {
     SDL_assert(event->type == SDL_JOYDEVICEADDED);

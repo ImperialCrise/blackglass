@@ -239,6 +239,15 @@ void SdlInputHandler::tapKeys(std::initializer_list<short> keyCodes)
     }
 }
 
+// As Windows understands it: Ctrl and the wheel
+void SdlInputHandler::zoom(int steps)
+{
+    const short ctrl = 0xA2;
+    LiSendKeyboardEvent2((short)(0x8000 | ctrl), KEY_ACTION_DOWN, MODIFIER_CTRL, 0);
+    LiSendScrollEvent((signed char)qBound(-10, steps, 10));
+    LiSendKeyboardEvent2((short)(0x8000 | ctrl), KEY_ACTION_UP, 0, 0);
+}
+
 void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
 {
     if (event->repeat) {
@@ -283,6 +292,14 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
         const QVector<SDL_KeyboardEvent> translated = m_MacShortcuts.translate(*event);
         for (const SDL_KeyboardEvent& key : translated) {
             sendKeyEvent(&key);
+        }
+    }
+    else if (event->keysym.scancode == SDL_SCANCODE_F4 && (event->keysym.mod & KMOD_GUI) && !(event->keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_SHIFT))) {
+        // Cmd + F4 closes the window here too: nothing else uses it
+        if (event->state == SDL_PRESSED) {
+            tapKeys({0xE8}); // neutral key, so that releasing the Windows key does not open Start
+            raiseAllKeys();
+            tapKeys({0xA4, 0x73});
         }
     }
     else {

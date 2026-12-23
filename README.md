@@ -19,7 +19,7 @@ There is no account, no subscription, and no server in the middle: your Mac talk
 
 Push the pointer against the top of the screen and the menu flows out of the notch. The rest of the time, the
 notch quietly shows the frame rate and the network delay. A small light crosses the line while the PC answers,
-and stops when it does not.
+and stops when it does not. The open menu also shows the battery of your Mac.
 
 ![Live frame rate and delay on each side of the notch](docs/images/notch-island.png)
 
@@ -36,15 +36,36 @@ When a Windows app wants your microphone or camera, the notch asks first:
 
 ![Discord asks for the microphone, and the notch lets you allow it](docs/images/notch-question.gif)
 
-Behind the arrow: microphone, camera, sending files, all windows, Start, statistics and more.
+Click the line under the PC's name to change the bitrate, the frame rate or the size of the picture without disconnecting.
+The last image stays on screen for the few seconds it takes, and your PC apps stay open. Sound, scrolling direction and
+statistics are there too:
+
+![The settings page: bitrate slider, frames per second, size, sharp text, sound](docs/images/notch-settings.png)
+
+Behind the arrow: microphone, camera, sending files, all windows, Start and more.
 On a Mac without a notch, the menu drops from the top edge.
 
 ![The whole menu](docs/images/notch-menu-more.png)
 
+What happens on the PC comes to the notch too:
+
+- **Music.** The cover of what is playing sits beside the notch, with little bars that dance. Pause and skip from the menu.
+- **Notifications** of Windows drop from the notch, even over a full screen game. If you are looking at another Mac app, macOS shows them.
+- **It is finished.** A download, a game that installs or a long render tells you when it ends.
+
+![The menu with the music of the PC](docs/images/notch-music.png)
+
+**Why is it slow?** Click the latency: the page shows how the PC is doing, follows the picture from the PC to the Mac, and says
+which one is holding it back, with a button that fixes it. If AirDrop makes the picture stutter, the notch tells you by itself.
+
+![The page about the PC: graphics card, temperature, processor, memory, and the reason of the slowdown](docs/images/notch-status.png)
+
+**Clips.** In Game mode, Cmd + Control + C saves the last 30 seconds in your Movies. Until then they only exist in memory.
+
 ### It feels like one computer
 
 - **Pixel-perfect picture.** The PC takes the exact resolution of your Mac, including the strips beside the notch.
-- **Mac shortcuts.** Cmd + C, V, A or Z do what you expect in Windows. In Game mode, keys stay untouched.
+- **Mac shortcuts.** Cmd + C, V, A or Z do what you expect in Windows, and Cmd + Q or Cmd + F4 closes the app. In Game mode, the other keys stay untouched.
 - **Zero-lag pointer.** In Desktop mode the Mac draws the cursor itself, with the shape Windows wants. \*
 - **Shared clipboard.** Copy on one side, paste on the other: text and pictures. \*
 - **Automatic Game mode.** A game fills the PC screen, the mouse switches to game mode by itself. \*
@@ -52,6 +73,14 @@ On a Mac without a notch, the menu drops from the top edge.
 - **Microphone and camera.** Windows apps see your Mac's microphone and camera, only while they use them. \*
 
 \* Needs the small [PC companion](https://github.com/ImperialCrise/blackglass-companion). Everything else works with Sunshine alone.
+
+- **Trackpad gestures.** Three fingers up for all windows, down for the desktop, sideways for the next desktop, pinch to zoom.
+  macOS uses three fingers at first: the settings show where to give them to Windows.
+- **Files, both ways.** Drop one on the picture to send it to the PC. On the PC, drop it in the "To Mac" folder of the desktop: it lands in your Downloads.
+- **Mini window.** The PC in a corner, above your Mac apps, on every space. Double-click to come back.
+- **Lighter away from home.** Through a VPN or another network, the picture gets lighter by itself, and remembers what you choose there.
+- **In the menu bar.** See whether the PC is on, wake it or open it without looking for the app.
+- **Touch ID** to open the PC, and **Windows locked** when you leave, if you turn them on.
 
 ### It comes back by itself
 

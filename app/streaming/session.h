@@ -1,15 +1,21 @@
 #pragma once
 
+#include <atomic>
+
 #include <QElapsedTimer>
 #include <QMap>
 #include <QSemaphore>
+#include <QSize>
+#include <QThread>
 #include <QQuickWindow>
 
 #include <Limelight.h>
 #include <opus_multistream.h>
+#include "backend/networkpath.h"
 #include "backend/nvcomputer.h"
 #include "settings/streamingpreferences.h"
 #include "input/input.h"
+#include "menu/notchmenu.h"
 #include "video/decoder.h"
 #include "audio/renderers/renderer.h"
 #include "video/overlaymanager.h"
@@ -93,6 +99,7 @@ public:
 };
 
 class NotchController;
+class MacBridge;
 class SessionMenuHost;
 
 class Session : public QObject
@@ -103,6 +110,7 @@ class Session : public QObject
     friend class DeferredSessionCleanupTask;
     friend class AsyncConnectionStartThread;
     friend class SessionMenuHost;
+    friend class RestartThread;
 
 public:
     explicit Session(QSharedPointer<NvComputer> computer, NvApp& app, StreamingPreferences *preferences = nullptr);
@@ -116,6 +124,10 @@ public:
     // True if the network dropped: the same session can be reopened
     Q_PROPERTY(bool connectionLost READ isConnectionLost)
     bool isConnectionLost() const { return m_ConnectionLost; }
+
+    // It ended to come back with other settings
+    Q_PROPERTY(bool settingsChanged READ areSettingsChanged)
+    bool areSettingsChanged() const { return m_SettingsChanged; }
 
     // Identical session, which treats a startup failure as a new outage
     Session* createSuccessor();
@@ -167,6 +179,18 @@ private:
     void dispatchDeferredCleanup();
 
     bool startConnectionAsync();
+
+    // Picture settings changed from the notch. In most cases the same window stays, on its last image.
+    NotchMenu::Tuning currentTuning() const;
+    QSize sizeOf(const NotchMenu::Tuning& tuning) const;
+    int advisedBitrate(const NotchMenu::Tuning& tuning) const; // in Mbps
+    // False when only a whole new session can apply them
+    bool beginRestart(const NotchMenu::Tuning& tuning, NotchController* menu);
+    void restartConnection(); // on its own thread
+    void endRestart(NotchController* menu);
+    void waitForRestart();
+    void forgetTuning();
+    void watchStream(MacBridge* bridge); // the picture never came back: return to the previous settings
 
     bool validateLaunch(SDL_Window* testWindow);
 
@@ -279,6 +303,33 @@ private:
     int m_TerminationErrorCode;
     bool m_ConnectionLost;
     bool m_IsReconnection;
+    bool m_SettingsChanged = false;
+    std::atomic<bool> m_SoundOff {false};
+
+    // What this session shows. Only written to the preferences once it is seen to work.
+    StreamingPreferences::Picture m_Picture {};
+    bool m_Away = false;
+    NetworkPath m_Path;
+    QSize m_ExactSize; // of the Mac screen, in pixels
+    bool m_StartedExact = false;
+    bool m_TuningRequested = false;
+    NotchMenu::Tuning m_RequestedTuning;
+    std::atomic<bool> m_Restarting {false}; // no connection: nothing may be sent
+    std::atomic<bool> m_RestartCancelled {false};
+    bool m_AwaitingFrame = false;
+    bool m_PictureOnTrial = false;
+    bool m_MiniRequested = false;
+    // For "why is it slow"
+    StreamWatch m_Watch;
+    int m_PausesSeen = 0;
+    bool m_ToldAirDrop = false;
+    Uint32 m_LastFacts = 0, m_LastWifi = 0;
+    static inline std::atomic<int> s_WifiSignal {0};
+    static inline std::atomic<bool> s_SlowWifi {false};
+    QThread* m_RestartThread = nullptr;
+    Uint32 m_RestartStart = 0;
+    int m_RestartGamepads = 0;
+    static inline std::atomic<int> s_ConnectionNumber {0};
     QElapsedTimer m_StreamingTime;
     SdlInputHandler* m_InputHandler;
     int m_MouseEmulationRefCount;

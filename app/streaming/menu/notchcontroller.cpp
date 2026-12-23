@@ -10,9 +10,16 @@ static const Uint32 PEEK_DELAY_MS = 110;
 static const Uint32 PEEK_DURATION_MS = 450;
 static const Uint32 SHORTCUT_MAX_MS = 700;
 static const Uint32 LATENCY_INTERVAL_MS = 500;
+static const Uint32 BATTERY_INTERVAL_MS = 2000;
 static const Uint32 LOW_POWER_NOTICE_MS = 6000;
 static const Uint32 HINT_NOTICE_MS = 5000;
 static const Uint32 MODE_NOTICE_MS = 3200;
+static const Uint32 WORK_DONE_MS = 2000;
+static const Uint32 CARD_MS = 5000, MUSIC_CARD_MS = 3500;
+static const Uint32 ADVICE_CARD_MS = 10000; // one has to think about it
+static const Uint32 CARD_KEEP_MS = 900; // once the cursor leaves it
+static const Uint32 CARD_STALE_MS = 20000, MUSIC_STALE_MS = 4000;
+static const int MOST_CARDS = 5;
 static const Uint32 ISLAND_PEEK_MS = 280;
 static const Uint32 ISLAND_INTERVAL_MS = 500;
 static const Uint32 LEAVE_MS = 450;
@@ -73,6 +80,7 @@ NotchController::NotchController(SDL_Window* window, NotchHost* host)
       m_HandCursor(SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_HAND))
 {
     m_Menu.setReducedMotion(NotchLayer::prefersReducedMotion());
+    m_Menu.setAdvice([host](const NotchMenu::Tuning& tuning) { return host->advisedBitrate(tuning); });
 }
 
 NotchController::~NotchController()
@@ -151,8 +159,8 @@ void NotchController::refreshIsland(Uint32 ticks)
     const bool windowed = isWindowed();
     const NotchMenu::Status status = m_Host->menuStatus();
     // In game mode the cursor cannot reach the bar: the shortcut is recalled once instead
-    m_Menu.setHandle(windowed && status.desktopMouse);
-    if (windowed && !m_WasWindowed && !status.desktopMouse) {
+    m_Menu.setHandle(windowed && status.desktopMouse && !m_Mini);
+    if (windowed && !m_Mini && !m_WasWindowed && !status.desktopMouse) {
         announce(phrase("Cmd + Control opens the menu"), HINT_NOTICE_MS);
     }
     m_WasWindowed = windowed;
@@ -174,10 +182,19 @@ void NotchController::refreshIsland(Uint32 ticks)
     }
 }
 
+void NotchController::refreshBattery(Uint32 ticks)
+{
+    m_LastBattery = ticks;
+    int level = -1;
+    const SDL_PowerState state = SDL_GetPowerInfo(nullptr, &level);
+    const bool plugged = state == SDL_POWERSTATE_CHARGING || state == SDL_POWERSTATE_CHARGED;
+    m_Menu.setBattery(plugged || state == SDL_POWERSTATE_ON_BATTERY ? level : -1, plugged);
+}
+
 bool NotchController::isHoverable() const
 {
     // In game mode the mouse has no position: only the shortcut opens the menu
-    if (SDL_GetRelativeMouseMode()) {
+    if (SDL_GetRelativeMouseMode() || m_Mini) {
         return false;
     }
     // Another window may be in front of ours
@@ -326,9 +343,89 @@ void NotchController::tuckIsland(const QPointF& point)
     }
 }
 
+void NotchController::setMini(bool mini)
+{
+    if (mini == m_Mini) {
+        return;
+    }
+    closeMenu(true);
+    enterQuestion(false);
+    stopPeeking();
+    m_Mini = mini;
+    m_Cards.clear();
+    m_LastIsland = 0;
+    if (mini) {
+        m_Menu.setHandle(false);
+        announce(phrase("Double-click to come back"), HINT_NOTICE_MS);
+    }
+    else if (m_Menu.isAnnouncing()) {
+        m_Menu.close();
+    }
+}
+
+void NotchController::showCard(const NotchCard& card)
+{
+    if (m_Mini) {
+        return;
+    }
+    if (card.kind == NotchCard::Kind::Music) {
+        const auto old = [](const WaitingCard& waiting) { return waiting.card.kind == NotchCard::Kind::Music; };
+        m_Cards.erase(std::remove_if(m_Cards.begin(), m_Cards.end(), old), m_Cards.end());
+        if (m_Menu.isShowingCard() && m_Menu.card().kind == NotchCard::Kind::Music) {
+            // Skipping through the tracks: the card just changes
+            m_Menu.showCard(card);
+            m_NoticeEnd = SDL_GetTicks() + MUSIC_CARD_MS;
+            return;
+        }
+    }
+    m_Cards.append({card, SDL_GetTicks()});
+    if (m_Cards.size() > MOST_CARDS) {
+        m_Cards.removeFirst();
+    }
+}
+
+void NotchController::showNextCard(Uint32 ticks)
+{
+    if (m_Cards.isEmpty()) {
+        return;
+    }
+    const auto stale = [ticks](const WaitingCard& waiting) {
+        return ticks - waiting.since > (waiting.card.kind == NotchCard::Kind::Music ? MUSIC_STALE_MS : CARD_STALE_MS);
+    };
+    m_Cards.erase(std::remove_if(m_Cards.begin(), m_Cards.end(), stale), m_Cards.end());
+    if (m_Cards.isEmpty() || m_Menu.isOpen() || m_Menu.isAnnouncing() || m_Menu.isShowingMode() || m_Menu.isWorking() || m_Menu.isAsking() ||
+            m_Menu.isShowingCard() || m_Menu.isPeeking()) {
+        return;
+    }
+    const NotchCard card = m_Cards.takeFirst().card;
+    refreshNotch();
+    m_Menu.showCard(card);
+    m_NoticeEnd = ticks + (card.kind == NotchCard::Kind::Music ? MUSIC_CARD_MS : card.kind == NotchCard::Kind::AirDrop ? ADVICE_CARD_MS : CARD_MS);
+}
+
+bool NotchController::isOnCard(int x, int y) const
+{
+    return m_Menu.isShowingCard() && isHoverable() && m_Menu.contains(toCanvas(x, y));
+}
+
+// One may be reading it
+void NotchController::keepCardUnderCursor(Uint32 ticks)
+{
+    int x, y, windowX, windowY;
+    SDL_GetGlobalMouseState(&x, &y);
+    SDL_GetWindowPosition(m_Window, &windowX, &windowY);
+    const bool on = y >= windowY && isOnCard(x - windowX, y - windowY);
+    if (on && !SDL_TICKS_PASSED(m_NoticeEnd, ticks + CARD_KEEP_MS)) {
+        m_NoticeEnd = ticks + CARD_KEEP_MS;
+    }
+}
+
 void NotchController::showQuestion()
 {
-    if (m_Question.text.isEmpty() || m_Menu.isOpen() || m_Menu.isAnnouncing() || m_Menu.isShowingMode() || SDL_GetRelativeMouseMode()) {
+    if (m_Mini || m_Menu.isShowingCard()) {
+        return;
+    }
+    if (m_Question.text.isEmpty() || m_Menu.isOpen() || m_Menu.isAnnouncing() || m_Menu.isShowingMode() || m_Menu.isWorking() || SDL_GetRelativeMouseMode()) {
         return;
     }
     stopPeeking();
@@ -354,6 +451,9 @@ void NotchController::enterQuestion(bool inside)
 
 void NotchController::openMenu()
 {
+    if (m_Menu.isWorking()) {
+        return; // the PC is not listening right now
+    }
     m_NextNotice.clear();
     enterQuestion(false);
     m_PeekStart = 0;
@@ -363,6 +463,7 @@ void NotchController::openMenu()
     refreshNotch();
     m_Menu.setStatus(m_Host->menuStatus());
     m_LastLatency = 0;
+    refreshBattery(SDL_GetTicks());
     m_Menu.open();
 }
 
@@ -386,7 +487,7 @@ void NotchController::closeMenu(bool immediately)
 
 void NotchController::announce(const QString& text, Uint32 durationMs)
 {
-    if (m_Menu.isShowingMode()) {
+    if (m_Menu.isShowingMode() || m_Menu.isWorking() || m_Menu.isShowingCard()) {
         m_NextNotice = text;
         m_NextNoticeMs = durationMs;
     }
@@ -402,7 +503,7 @@ void NotchController::announce(const QString& text, Uint32 durationMs)
 void NotchController::followMode(Uint32 ticks)
 {
     const int mode = m_Host->isDesktopMode() ? 1 : 0;
-    if (mode == m_Mode || m_Menu.isOpen()) {
+    if (mode == m_Mode || m_Menu.isOpen() || m_Menu.isWorking() || m_Mini) {
         return;
     }
     if (std::exchange(m_Mode, mode) >= 0) {
@@ -412,6 +513,21 @@ void NotchController::followMode(Uint32 ticks)
         m_Menu.announceMode();
         m_NextNotice.clear();
         m_NoticeEnd = ticks + MODE_NOTICE_MS;
+    }
+}
+
+static QString tuningText(const NotchMenu::Tuning& tuning)
+{
+    return phrase("%1 Mbps").arg(tuning.bitrate) + ", " + phrase("%1 fps").arg(tuning.fps);
+}
+
+void NotchController::workDone()
+{
+    if (m_Menu.isWorking()) {
+        const NotchMenu::Status status = m_Host->menuStatus();
+        m_Menu.setStatus(status);
+        m_Menu.finishWork(phrase("All set"), tuningText(status.tuning));
+        m_NoticeEnd = SDL_GetTicks() + WORK_DONE_MS;
     }
 }
 
@@ -432,11 +548,35 @@ void NotchController::stopPeeking()
 
 void NotchController::run(NotchMenu::Action action)
 {
+    if (m_Menu.tune(action)) {
+        return;
+    }
     switch (action) {
     case NotchMenu::Action::None:
         break;
+    case NotchMenu::Action::ApplySettings: {
+        const NotchMenu::Tuning tuning = m_Menu.draft();
+        closeMenu();
+        m_Menu.showWork(phrase("Applying…"), tuningText(tuning));
+        m_Host->applyTuning(tuning);
+        break;
+    }
     case NotchMenu::Action::More:
         m_Menu.toggleMore();
+        break;
+    case NotchMenu::Action::FixIt:
+        if (m_Menu.verdict().opensMacSettings()) {
+            closeMenu();
+            m_Host->menuAction(action);
+        }
+        else {
+            m_Menu.proposeFix(m_Menu.verdict().fix);
+        }
+        break;
+    case NotchMenu::Action::PreviousTrack:
+    case NotchMenu::Action::PlayPause:
+    case NotchMenu::Action::NextTrack:
+        m_Host->menuAction(action); // the PC says what it does of it
         break;
     case NotchMenu::Action::Allow:
     case NotchMenu::Action::NotNow:
@@ -457,11 +597,14 @@ void NotchController::run(NotchMenu::Action action)
     case NotchMenu::Action::ToggleCamera:
     case NotchMenu::Action::ToggleScreenshots:
     case NotchMenu::Action::ToggleIsland:
+    case NotchMenu::Action::ToggleSound:
+    case NotchMenu::Action::ToggleScroll:
         // Settings: the menu stays open so the change can be seen
         m_Host->menuAction(action);
         m_Menu.setStatus(m_Host->menuStatus());
         break;
     case NotchMenu::Action::ToggleFullScreen:
+    case NotchMenu::Action::MiniWindow:
     case NotchMenu::Action::SendFile:
     case NotchMenu::Action::Quit:
         // The window is about to change: no animation on top
@@ -498,6 +641,12 @@ bool NotchController::handleKey(const SDL_KeyboardEvent& event)
             if (gui && ctrl && (code == SDL_SCANCODE_DOWN || code == SDL_SCANCODE_UP) && m_Menu.topInset() > 0) {
                 setRoomByHand(code == SDL_SCANCODE_DOWN);
                 m_SwallowedKeys.insert(code);
+                return true;
+            }
+            // Cmd + Control + C: the last seconds of the game, without leaving it
+            if (gui && ctrl && event.keysym.sym == SDLK_c && m_Host->menuStatus().canClip) {
+                m_SwallowedKeys.insert(code);
+                m_Host->menuAction(NotchMenu::Action::SaveClip);
                 return true;
             }
         }
@@ -549,7 +698,7 @@ bool NotchController::handleKey(const SDL_KeyboardEvent& event)
         m_OpenedByPointer = false;
         m_SwallowedKeys.insert(code);
         switch (code) {
-        case SDL_SCANCODE_ESCAPE: closeMenu(); break;
+        case SDL_SCANCODE_ESCAPE: m_Menu.isInPage() ? m_Menu.closePage() : closeMenu(); break;
         case SDL_SCANCODE_LEFT: m_Menu.keyPressed(NotchMenu::Key::Left); break;
         case SDL_SCANCODE_RIGHT: m_Menu.keyPressed(NotchMenu::Key::Right); break;
         case SDL_SCANCODE_UP: m_Menu.keyPressed(NotchMenu::Key::Up); break;
@@ -578,6 +727,17 @@ bool NotchController::handleButton(const SDL_MouseButtonEvent& event)
         m_SwallowedButtons.insert(event.button);
         if (event.button == SDL_BUTTON_LEFT) {
             m_Menu.pointerPressed(toCanvas(event.x, event.y));
+        }
+        return true;
+    }
+
+    if (event.state == SDL_PRESSED && event.button == SDL_BUTTON_LEFT && isOnCard(event.x, event.y)) {
+        m_ShortcutArmed = false;
+        m_SwallowedButtons.insert(event.button);
+        const NotchCard card = m_Menu.card();
+        m_Menu.close();
+        if (!card.path.isEmpty() || card.kind == NotchCard::Kind::AirDrop) {
+            m_Host->cardClicked(card);
         }
         return true;
     }
@@ -655,7 +815,7 @@ void NotchController::watchEdge(int x, int y, bool buttonDown)
     m_Menu.setNear(isHoverable() && m_Menu.hasHandle() && point.y() >= 0 && point.y() <= NEAR_HEIGHT &&
                    std::abs(point.x() - NotchMenu::CANVAS_WIDTH / 2.0) <= NEAR_HALF_WIDTH);
     tuckIsland(point);
-    if (!isHoverable()) {
+    if (!isHoverable() || m_Menu.isWorking() || m_Menu.isShowingCard()) {
         stopPeeking();
         return;
     }
@@ -771,7 +931,8 @@ void NotchController::tick()
         }
     }
 
-    if (m_Menu.isOpen() && m_OpenedByPointer) {
+    // Changes waiting to be applied are not thrown away because the cursor slipped out
+    if (m_Menu.isOpen() && m_OpenedByPointer && !m_Menu.hasDraft()) {
         closeWhenLeft(ticks);
     }
     if (!m_Menu.isOpen() && (m_LastIsland == 0 || ticks - m_LastIsland >= ISLAND_INTERVAL_MS)) {
@@ -779,7 +940,10 @@ void NotchController::tick()
     }
 
     followMode(ticks);
-    if ((m_Menu.isAnnouncing() || m_Menu.isShowingMode()) && SDL_TICKS_PASSED(ticks, m_NoticeEnd)) {
+    if (m_Menu.isShowingCard()) {
+        keepCardUnderCursor(ticks);
+    }
+    if ((m_Menu.isAnnouncing() || m_Menu.isShowingMode() || m_Menu.isWorkDone() || m_Menu.isShowingCard()) && SDL_TICKS_PASSED(ticks, m_NoticeEnd)) {
         m_Menu.close();
         if (!m_NextNotice.isEmpty()) {
             announce(std::exchange(m_NextNotice, QString()), m_NextNoticeMs);
@@ -789,6 +953,11 @@ void NotchController::tick()
         m_Menu.close();
     }
     showQuestion();
+    showNextCard(ticks);
+    if (m_Menu.isInHealth() != m_HealthWatched) {
+        m_HealthWatched = !m_HealthWatched;
+        m_Host->healthWatched(m_HealthWatched);
+    }
 
     if (!m_Menu.isVisible()) {
         if (m_Shown) {
@@ -802,11 +971,16 @@ void NotchController::tick()
         m_LastLatency = std::max<Uint32>(ticks, 1);
         m_Menu.addLatency(m_Host->menuLatency());
         m_Menu.setStatus(m_Host->menuStatus());
+        if (ticks - m_LastBattery >= BATTERY_INTERVAL_MS) {
+            refreshBattery(ticks);
+        }
     }
 
     bool paint = m_Menu.needsPaint() || !m_Shown;
     m_Menu.advance(std::min(elapsed, 0.034));
     if (paint) {
+        const bool barsMove = NotchLayer::isSupported() && !NotchLayer::isLowPowerMode() && !NotchLayer::prefersReducedMotion();
+        m_Menu.setBarsElsewhere(barsMove);
         QRectF rect = canvasRect();
         const double scale = rect.width() / NotchMenu::CANVAS_WIDTH;
         const QRectF area = m_Menu.visibleArea();
@@ -819,6 +993,14 @@ void NotchController::tick()
             point = (point - area.topLeft()) * scale;
         }
         m_Layer.showSparks(track.line, track.color);
+        NotchMenu::Bars dance = m_Menu.bars();
+        if (!barsMove) {
+            dance.bars.clear();
+        }
+        for (QRectF& bar : dance.bars) {
+            bar = QRectF((bar.topLeft() - area.topLeft()) * scale, bar.size() * scale);
+        }
+        m_Layer.showBars(dance.bars, dance.color);
         m_Shown = true;
     }
 }

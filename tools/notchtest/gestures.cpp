@@ -18,6 +18,9 @@ void SDL_GetWindowSize(SDL_Window*, int* w, int* h) { if (w) *w = 1280; if (h) *
 void SDL_GetWindowPosition(SDL_Window*, int* x, int* y) { *x = 0; *y = 32; }
 Uint32 SDL_GetWindowFlags(SDL_Window*) { return s_WindowFlags; }
 Uint32 SDL_GetGlobalMouseState(int* x, int* y) { if (x) *x = s_MouseX; if (y) *y = s_MouseY + 32; return s_Buttons; }
+static SDL_PowerState s_Power = SDL_POWERSTATE_ON_BATTERY;
+static int s_PowerReads = 0;
+SDL_PowerState SDL_GetPowerInfo(int*, int* level) { s_PowerReads++; if (level) *level = s_Power == SDL_POWERSTATE_NO_BATTERY ? -1 : 74; return s_Power; }
 SDL_bool SDL_GetRelativeMouseMode(void) { return s_Relative; }
 SDL_Cursor* SDL_CreateSystemCursor(SDL_SystemCursor) { return nullptr; }
 SDL_Cursor* SDL_GetCursor(void) { return nullptr; }
@@ -41,8 +44,15 @@ struct Host : NotchHost {
             status.desktopMouse = action == NotchMenu::Action::MouseDesktop;
         }
     }
+    int watched = 0;
+    QStringList clicked;
+    void healthWatched(bool on) override { watched += on ? 1 : -1; }
+    void cardClicked(const NotchCard& card) override { clicked.append(card.path); }
     QVector<bool> answers;
     void questionAnswered(bool allowed) override { answers.append(allowed); }
+    QVector<NotchMenu::Tuning> applied;
+    void applyTuning(const NotchMenu::Tuning& tuning) override { applied.append(tuning); }
+    int advisedBitrate(const NotchMenu::Tuning& tuning) override { return tuning.fps == 30 ? 40 : tuning.fps == 60 ? 60 : 85; }
     int picture = 0, settled = 0;
     void pictureMoved(int points, bool done) override { picture = points; settled += done; }
 };
@@ -88,6 +98,7 @@ struct Bench {
         key(SDL_SCANCODE_LCTRL, false); key(SDL_SCANCODE_LGUI, false);
     }
     bool isOpen() const { return controller.menu().isOpen(); }
+    void settings() { clickOn(NotchMenu::Action::OpenSettings); move(640, 85); wait(900); }
     void more() { clickOn(NotchMenu::Action::More); move(640, 60); wait(700); }
     bool wheel(float y)
     {
@@ -115,6 +126,10 @@ int main(int argc, char** argv)
       CHECK(!b.move(640, 0)); b.wait(80); CHECK(!b.controller.menu().isPeeking());
       b.wait(150); CHECK(b.controller.menu().isPeeking());
       b.wait(400); CHECK(b.isOpen() && b.host.opened == 1); }
+    { reset(); Bench b; // the battery is only read while the menu is open, and now and then
+      s_PowerReads = 0; b.wait(5000); CHECK(s_PowerReads == 0);
+      b.move(640, 0); b.wait(600); CHECK(b.isOpen() && s_PowerReads == 1); b.wait(6000); CHECK(s_PowerReads >= 3 && s_PowerReads <= 4);
+      s_Power = SDL_POWERSTATE_NO_BATTERY; b.wait(3000); CHECK(!b.controller.menu().isAnimating()); s_Power = SDL_POWERSTATE_ON_BATTERY; }
     { reset(); Bench b; // crossing the top, or stopping in a corner, opens nothing
       b.move(640, 0); b.wait(200); b.move(640, 90); b.wait(800); CHECK(!b.isOpen() && !b.controller.menu().isVisible());
       b.move(3, 0); b.wait(800); CHECK(!b.isOpen()); }
@@ -181,13 +196,13 @@ int main(int argc, char** argv)
       s_Relative = SDL_TRUE; b.move(640, 10); b.wait(800); CHECK(!b.isOpen() && b.controller.menu().isIsland());
       CHECK(!b.button(true)); CHECK(!b.button(false)); }
     { reset(); Bench b; withNotch(b); // info hidden: nothing left on screen, but the notch still opens
-      b.shortcut(); b.wait(600); b.more(); b.clickOn(NotchMenu::Action::ToggleIsland);
+      b.shortcut(); b.wait(600); b.settings(); b.clickOn(NotchMenu::Action::ToggleIsland);
       CHECK(b.host.actions == QVector<NotchMenu::Action>{NotchMenu::Action::ToggleIsland});
       b.host.status.island = false; b.shortcut(); b.wait(1500); CHECK(!b.isOpen() && !b.controller.menu().isVisible());
       b.move(640, 300); b.move(500, 10); b.wait(800); CHECK(!b.isOpen()); b.move(640, 10); b.wait(500); CHECK(b.isOpen()); }
     { reset(); Bench b; withNotch(b); // switching applications leaves it at rest
       b.shortcut(); b.window(SDL_WINDOWEVENT_FOCUS_LOST); b.wait(100); CHECK(!b.isOpen() && b.controller.menu().isIsland()); }
-    { reset(); Bench b; b.shortcut(); b.wait(600); b.more(); // without a notch, the setting does not exist
+    { reset(); Bench b; b.shortcut(); b.wait(600); b.settings(); // without a notch, the setting does not exist
       b.clickOn(NotchMenu::Action::ToggleIsland); CHECK(b.host.actions.isEmpty()); }
 
     { reset(); Bench b; // Cmd + Control opens then closes
@@ -204,7 +219,8 @@ int main(int argc, char** argv)
       b.shortcut(); CHECK(b.isOpen()); }
 
     { reset(); Bench b; // settings leave the menu open, shortcuts close it before acting
-      b.shortcut(); b.wait(600); b.more(); b.clickOn(NotchMenu::Action::ToggleStats); CHECK(b.isOpen());
+      b.shortcut(); b.wait(600); b.settings(); b.clickOn(NotchMenu::Action::ToggleStats); CHECK(b.isOpen());
+      b.clickOn(NotchMenu::Action::ClosePage); b.wait(600); b.more();
       b.clickOn(NotchMenu::Action::TaskView); CHECK(!b.isOpen() && b.host.closed == 1);
       CHECK((b.host.actions == QVector<NotchMenu::Action>{NotchMenu::Action::ToggleStats, NotchMenu::Action::TaskView})); }
     { reset(); Bench b; // click outside: closes, and nothing reaches Windows
@@ -285,6 +301,38 @@ int main(int argc, char** argv)
       b.key(SDL_SCANCODE_RIGHT, true); b.key(SDL_SCANCODE_RETURN, true);
       CHECK(b.host.actions == QVector<NotchMenu::Action>{NotchMenu::Action::Snip}); }
 
+    // The settings page
+    auto inSettings = [&](Bench& b) { notched(b); b.shortcut(); b.wait(800); b.settings(); CHECK(b.controller.menu().isInPage()); };
+    using A = NotchMenu::Action;
+    { Bench b; inSettings(b); const NotchMenu& menu = b.controller.menu(); // nothing changed: nothing to apply
+      b.clickOn(A::ApplySettings); CHECK(b.isOpen() && b.host.applied.isEmpty() && !menu.hasDraft());
+      QPointF p = b.controller.positionOf(A::Bitrate); b.move(p.x(), p.y() + 20); b.button(true); b.move(1200, 700); b.wait(100); // held, the slider follows from afar
+      CHECK(menu.draft().bitrate == 150 && menu.hasDraft()); b.move(100, 700); CHECK(menu.draft().bitrate == 5); b.move(640, 700); CHECK(b.button(false)); b.wait(300);
+      CHECK(menu.draft().bitrate % 5 == 0 && menu.draft().bitrate > 60 && b.isOpen()); b.move(300, 300); CHECK(menu.draft().bitrate > 60);
+      b.clickOn(A::Fps120); CHECK(menu.draft().fps == 120 && b.host.applied.isEmpty()); b.wait(400);
+      const NotchMenu::Tuning wanted = menu.draft(); b.clickOn(A::ApplySettings);
+      CHECK(b.host.applied == QVector<NotchMenu::Tuning>{wanted} && !b.isOpen() && b.host.closed == 1 && menu.isWorking());
+      b.wait(6000); CHECK(menu.isWorking() && !menu.isWorkDone()); b.shortcut(); b.move(640, 10); b.wait(900); CHECK(!b.isOpen() && menu.isWorking()); // busy: it does not open
+      b.controller.announce("One"); b.move(640, 500); b.host.status.tuning = wanted; b.controller.workDone(); CHECK(menu.isWorkDone()); b.wait(1500); CHECK(menu.isWorkDone());
+      b.wait(1000); CHECK(menu.isAnnouncing()); b.wait(4000); CHECK(menu.isIsland()); b.shortcut(); CHECK(b.isOpen() && !menu.isInPage()); }
+    { Bench b; inSettings(b); const NotchMenu& menu = b.controller.menu(); // undo, back, and the way out
+      b.clickOn(A::Size1080); b.clickOn(A::Fps30); b.wait(400); CHECK(menu.draft().size == 1080 && menu.draft().bitrate == 60); b.clickOn(A::UndoSettings); CHECK(!menu.hasDraft());
+      b.clickOn(A::Fps30); b.key(SDL_SCANCODE_ESCAPE, true); b.key(SDL_SCANCODE_ESCAPE, false); CHECK(b.isOpen() && !menu.isInPage()); b.wait(800);
+      b.settings(); CHECK(!menu.hasDraft()); b.clickOn(A::ClosePage); b.wait(800); CHECK(!menu.isInPage());
+      b.key(SDL_SCANCODE_ESCAPE, true); CHECK(!b.isOpen() && b.host.applied.isEmpty()); }
+    { Bench b; inSettings(b); const NotchMenu& menu = b.controller.menu(); // live settings act at once
+      b.clickOn(A::ToggleSound); b.clickOn(A::ToggleScroll); b.clickOn(A::ToggleSharpText); CHECK(b.isOpen() && !menu.hasDraft()); // this PC has no sharp text
+      CHECK((b.host.actions == QVector<A>{A::ToggleSound, A::ToggleScroll}));
+      b.host.status.canSharpText = true; b.wait(600); b.clickOn(A::ToggleSharpText); CHECK(menu.draft().sharpText); }
+    { Bench b; notched(b); b.host.status.autoBitrate = true; b.shortcut(); b.wait(800); b.settings(); const NotchMenu& menu = b.controller.menu(); // the bitrate follows, until a hand touches it
+      b.clickOn(A::Fps120); CHECK(menu.draft().bitrate == 85); b.clickOn(A::Fps60); CHECK(!menu.hasDraft());
+      for (auto code : {SDL_SCANCODE_UP, SDL_SCANCODE_LEFT, SDL_SCANCODE_LEFT}) { b.key(code, true); b.key(code, false); }
+      CHECK(menu.draft().bitrate == 50); b.clickOn(A::Fps120); CHECK(menu.draft().bitrate == 50); }
+    { Bench b; notched(b); b.move(640, 10); b.wait(1200); b.settings(); CHECK(b.isOpen()); b.clickOn(A::Fps120); // opened by the pointer: changes keep it open
+      b.move(100, 700); b.wait(2000); CHECK(b.isOpen()); b.clickOn(A::UndoSettings); b.move(100, 700); b.wait(1500); CHECK(!b.isOpen()); }
+    { Bench b; inSettings(b); for (auto code : {SDL_SCANCODE_RIGHT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RETURN}) { b.key(code, true); b.key(code, false); } // from the keyboard alone
+      b.wait(100); CHECK(b.host.applied.size() == 1 && b.host.applied.value(0).bitrate == 65); }
+
     // Something useful is hidden by the notch: the picture slides down
     { Bench b; notched(b); b.controller.setRoomWanted(true); b.wait(40); CHECK(b.host.picture > 0 && b.host.picture < 32 && b.controller.waitTimeout(1000) == 8);
       b.wait(600); CHECK(b.host.picture == 32 && b.host.settled == 1 && b.controller.pictureOffset() == 32 && b.controller.waitTimeout(1000) >= 100);
@@ -311,6 +359,53 @@ int main(int argc, char** argv)
       b.move(edge - 20, 12); b.wait(500); CHECK(b.isOpen()); }
     { Bench b; notched(b); const int edge = 640 + b.controller.menu().islandWidth() / 2;
       b.move(edge + 30, 12); b.wait(600); b.move(640, 12); b.wait(500); CHECK(b.isOpen()); }
+
+    // News of the PC come one after the other, and wait while something else is shown
+    const NotchCard song {NotchCard::Kind::Music, "Player", "One", "Band", {}, {}}, other {NotchCard::Kind::Music, "Player", "Two", "Band", {}, {}};
+    const NotchCard mail {NotchCard::Kind::Notification, "Mail", "Hello", "", {}, {}}, file {NotchCard::Kind::File, "", "a.pdf", "", {}, "/tmp/a.pdf"};
+    { Bench b; notched(b); b.wait(4000); const NotchMenu& menu = b.controller.menu();
+      b.controller.showCard(mail); b.controller.showCard(file); b.wait(600); CHECK(menu.isShowingCard() && menu.card().title == "Hello");
+      b.wait(5500); CHECK(menu.isShowingCard() && menu.card().title == "a.pdf"); b.wait(6000); CHECK(menu.isIsland()); }
+    { Bench b; notched(b); b.wait(4000); const NotchMenu& menu = b.controller.menu(); // skipping tracks changes the card at once, an old one is forgotten
+      b.controller.showCard(song); b.wait(600); b.controller.showCard(other); b.wait(40); CHECK(menu.isShowingCard() && menu.card().title == "Two"); b.wait(5000); CHECK(menu.isIsland());
+      b.shortcut(); b.controller.showCard(song); b.controller.showCard(mail); b.wait(6000); CHECK(b.isOpen()); b.shortcut(); b.wait(600); CHECK(menu.isShowingCard() && menu.card().title == "Hello"); }
+    { Bench b; notched(b); b.wait(4000); const NotchMenu& menu = b.controller.menu(); // under the cursor it stays and the menu does not open; a click shows the file
+      b.controller.showCard(file); b.wait(400); b.move(640, 60); b.wait(9000); CHECK(menu.isShowingCard() && !b.isOpen());
+      CHECK(b.button(true)); CHECK(b.button(false)); CHECK(b.host.clicked == QStringList("/tmp/a.pdf") && !b.isOpen()); b.move(640, 400); b.wait(800); CHECK(menu.isIsland()); }
+    { Bench b; notched(b); b.wait(4000); b.controller.showCard(file); b.wait(400); b.move(640, 400); CHECK(!b.button(true)); CHECK(!b.button(false)); } // beside it, Windows gets the click
+    { Bench b; notched(b); b.wait(4000); s_Relative = SDL_TRUE; b.controller.showCard(file); b.wait(400); CHECK(!b.button(true)); CHECK(!b.button(false)); reset(); } // nor in game
+    { Bench b; notched(b); b.wait(4000); b.controller.ask({"Discord wants your mic", true, false}); b.wait(600); b.controller.showCard(mail); b.wait(600);
+      CHECK(b.controller.menu().isAsking()); b.clickOn(NotchMenu::Action::Allow); b.move(640, 400); b.wait(900); CHECK(b.controller.menu().isShowingCard()); }
+
+    // The music has its buttons in the menu, only while there is some
+    PcMusic playing; playing.app = "Player"; playing.title = "One"; playing.playing = playing.next = true; playing.duration = 100;
+    { Bench b; notched(b); b.shortcut(); b.wait(800); const int before = b.host.actions.size(); b.clickOn(NotchMenu::Action::PlayPause); CHECK(b.host.actions.size() == before);
+      b.controller.setMusic(playing); b.wait(700); b.clickOn(NotchMenu::Action::PlayPause); b.clickOn(NotchMenu::Action::PreviousTrack); b.clickOn(NotchMenu::Action::NextTrack);
+      CHECK(b.isOpen() && b.host.actions.size() == before + 2 && b.host.actions.value(before) == NotchMenu::Action::PlayPause && b.host.actions.value(before + 1) == NotchMenu::Action::NextTrack);
+      b.more(); b.clickOn(NotchMenu::Action::StartMenu); CHECK(b.host.actions.last() == NotchMenu::Action::StartMenu); } // the rest moved down with it
+    { Bench b; notched(b); b.controller.setMusic(playing); b.wait(900); CHECK(b.controller.menu().bars().bars.size() == 4); playing.playing = false; b.controller.setMusic(playing); b.wait(900); CHECK(b.controller.menu().bars().bars.isEmpty()); }
+
+    // The page about the PC: measured only while it is seen, and it leads to the settings
+    { Bench b; notched(b); b.host.status.tuning.bitrate = 80; b.host.status.verdict = {Verdict::Place::Network, "Slow", "", Verdict::Fix::LowerBitrate, true};
+      b.shortcut(); b.wait(800); const NotchMenu& menu = b.controller.menu(); CHECK(b.host.watched == 0); b.clickOn(NotchMenu::Action::OpenHealth); b.wait(900);
+      CHECK(menu.isInHealth() && b.host.watched == 1); b.clickOn(NotchMenu::Action::FixIt); b.wait(900); CHECK(menu.isInPage() && !menu.isInHealth() && b.host.watched == 0);
+      CHECK(menu.draft().bitrate == 40 && b.host.applied.isEmpty()); b.clickOn(NotchMenu::Action::ApplySettings); CHECK(b.host.applied.size() == 1); }
+    { Bench b; notched(b); b.shortcut(); b.wait(800); b.clickOn(NotchMenu::Action::OpenHealth); b.wait(900); b.key(SDL_SCANCODE_ESCAPE, true); b.key(SDL_SCANCODE_ESCAPE, false);
+      CHECK(b.isOpen() && !b.controller.menu().isInPage()); b.wait(900); b.clickOn(NotchMenu::Action::OpenHealth); b.wait(900); b.shortcut(); b.wait(600); CHECK(!b.isOpen() && b.host.watched == 0); }
+
+    // In game, the last seconds can be kept, from the menu or without leaving the game
+    { Bench b; notched(b); b.host.status.canClip = true; b.host.status.desktopMouse = false; b.shortcut(); b.wait(800); b.clickOn(NotchMenu::Action::SaveClip);
+      CHECK(b.host.actions.value(b.host.actions.size() - 1) == NotchMenu::Action::SaveClip && !b.isOpen()); }
+    for (const bool possible : {true, false}) {
+      Bench b; notched(b); b.host.status.canClip = possible; b.key(SDL_SCANCODE_LGUI, true); b.key(SDL_SCANCODE_LCTRL, true);
+      SDL_Event e = {}; e.type = SDL_KEYDOWN; e.key.timestamp = s_Now; e.key.state = SDL_PRESSED; e.key.keysym.scancode = SDL_SCANCODE_C; e.key.keysym.sym = SDLK_c;
+      CHECK(b.controller.handleEvent(e) == possible); b.key(SDL_SCANCODE_LCTRL, false); b.key(SDL_SCANCODE_LGUI, false); b.wait(300);
+      CHECK(!b.isOpen() && b.host.actions.size() == (possible ? 1 : 0)); }
+
+    // In a corner of the Mac: a word about how to come back, then nothing
+    { windowed(); Bench b; b.wait(600); b.controller.setMini(true); b.wait(300); CHECK(b.controller.menu().isAnnouncing()); b.wait(6000); CHECK(!b.controller.menu().isVisible());
+      b.controller.showCard(mail); b.controller.ask({"Discord wants your mic", true, false}); b.move(640, 4); b.wait(2000); CHECK(!b.controller.menu().isVisible() && !b.isOpen());
+      b.controller.setMini(false); b.wait(900); CHECK(b.controller.menu().isHandle() || b.controller.menu().isAsking()); }
 
     std::printf(s_Failures ? "%d failure(s)\n" : "Gestures: all good\n", s_Failures);
     return s_Failures != 0;

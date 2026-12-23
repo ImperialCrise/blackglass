@@ -5,7 +5,11 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QMutex>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -64,6 +68,18 @@ int main(int argc, char** argv)
     events.clip = [&](int kind, const QByteArray& content) { QMutexLocker locker(&clipLock); clipKind = kind; clip = content; clips++; };
     events.file = [&](const QString&, bool, bool sent) { sent ? files++ : failed++; };
 
+    QMutex newsLock;
+    QVector<QJsonObject> news;
+    QStringList received;
+    events.news = [&](const QJsonObject& one) { QMutexLocker locker(&newsLock); news.append(one); };
+    events.received = [&](const QString& path) { QMutexLocker locker(&newsLock); received.append(path); };
+    auto told = [&](const char* kind) {
+        QMutexLocker locker(&newsLock);
+        return std::count_if(news.begin(), news.end(), [&](const QJsonObject& one) { return one["kind"] == kind; });
+    };
+
+    check("harmless names", RelayLink::safeName("../../.ssh/a:b\n") == "_.._.ssh_a_b_" && RelayLink::safeName("...") == "file" &&
+                            RelayLink::safeName(QString::fromUtf8("Été 2.pdf")) == QString::fromUtf8("Été 2.pdf"));
     check("signature recognized", RelayLink::isSignedBy(QSslCertificate(load(dir + "companion.crt")), QSslCertificate(load(dir + "cacert.pem"))));
     check("fake signature refused", !RelayLink::isSignedBy(QSslCertificate(load(dir + "companion.crt")), QSslCertificate(load(dir + "intrus.crt"))));
     check("empty certificate refused", !RelayLink::isSignedBy(QSslCertificate(), QSslCertificate()));
@@ -121,6 +137,39 @@ int main(int argc, char** argv)
         check("large file arrived", waitFor([&] { return files == 1; }, 20000));
         check("missing file reported", waitFor([&] { return failed == 1; }));
         check("identical content, accent recomposed", load(dir + "desktop/" + name.normalized(QString::NormalizationForm_C)) == big);
+
+        // What the PC tells, only once asked
+        check("no news without asking", told("health") == 0);
+        QTemporaryDir downloads;
+        int finished = 0;
+        link.setInbox(downloads.path(), [&](const QString& path) { finished += path.endsWith(".blackglass"); });
+        QDir(dir).mkpath("to-mac");
+        QFile already(downloads.filePath("Report.final.pdf"));
+        if (already.open(QIODevice::WriteOnly)) already.write("mine");
+        already.close();
+        for (const auto& [file, content] : {std::pair {QString("Report.final.pdf"), QByteArray("from the PC")}, {QString::fromUtf8("Été.dat"), big}, {QString("empty.txt"), QByteArray()}}) {
+            QFile out(dir + "to-mac/" + file);
+            if (out.open(QIODevice::WriteOnly)) out.write(content);
+        }
+        link.setWishes({{"health", true}, {"files", true}});
+        check("state of the PC received", waitFor([&] { return told("health") >= 2; }));
+        {
+            QMutexLocker locker(&newsLock);
+            const QJsonObject health = news.isEmpty() ? QJsonObject() : news.last();
+            check("figures make sense", health["processor"].toInt(-1) >= 0 && health["memory"].toArray().size() == 2);
+        }
+        check("files of the PC arrived", waitFor([&] { QMutexLocker locker(&newsLock); return received.size() == 3; }, 20000));
+        check("nothing overwritten", load(downloads.filePath("Report.final.pdf")) == "mine" && load(downloads.filePath("Report.final 2.pdf")) == "from the PC");
+        check("large and empty files intact", load(downloads.filePath(QString::fromUtf8("Été.dat"))) == big && QFileInfo(downloads.filePath("empty.txt")).size() == 0);
+        check("each one prepared, no leftovers", finished == 3 && QDir(downloads.path()).entryList(QDir::Files | QDir::Hidden).size() == 4);
+        check("put away on the PC, not deleted", waitFor([&] { return QDir(dir + "to-mac").entryList(QDir::Files).isEmpty(); }) &&
+                                                   QDir(dir + "to-mac").entryList(QDir::Dirs | QDir::NoDotAndDotDot).size() == 1);
+        QDir(dir + "to-mac").removeRecursively(); // made by this trial
+        link.setWishes({{"lock", true}});
+        QThread::msleep(300);
+        const auto before = told("health");
+        QThread::msleep(1500);
+        check("news stop when no longer wanted", told("health") - before <= 1);
 
         std::atomic<int> found {0};
         QMutex lock;
@@ -216,6 +265,10 @@ int main(int argc, char** argv)
             std::printf("     listener: \"%s\", mic %s\n", qPrintable(micApp), micWanted ? "wanted" : "not wanted");
         }
         check("link held without sending anything", connections == 1 && wanted > 6);
+        link.sayGoodbye();
+        link.stop();
+        // The trial only writes it down
+        check("Windows locks after a goodbye", waitFor([&] { return load(dir + "Blackglass Companion/companion.log").contains("would be locked"); }, 6000));
     }
     std::printf(s_Failures ? "%d failure(s)\n" : "Link: all good\n", s_Failures);
     return s_Failures != 0;

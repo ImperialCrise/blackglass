@@ -273,6 +273,12 @@ SdlInputHandler::~SdlInputHandler()
 #endif
 }
 
+void SdlInputHandler::setStreamSize(int width, int height)
+{
+    m_StreamWidth = width;
+    m_StreamHeight = height;
+}
+
 void SdlInputHandler::setWindow(SDL_Window *window)
 {
     m_Window = window;

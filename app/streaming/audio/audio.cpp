@@ -1,3 +1,4 @@
+#include "../video/cliprecorder.h"
 #include "../session.h"
 #include "renderers/renderer.h"
 
@@ -186,7 +187,7 @@ void Session::arDecodeAndPlaySample(char* sampleData, int sampleLength)
     s_ActiveSession->m_AudioSampleCount++;
 
     // If audio is muted, don't decode or play the audio
-    if (s_ActiveSession->m_AudioMuted) {
+    if (s_ActiveSession->m_AudioMuted || s_ActiveSession->m_SoundOff) {
         return;
     }
 
@@ -220,6 +221,8 @@ void Session::arDecodeAndPlaySample(char* sampleData, int sampleLength)
         if (samplesDecoded > 0) {
             SDL_assert(desiredBufferSize >= frameSize * samplesDecoded);
             desiredBufferSize = frameSize * samplesDecoded;
+            ClipRecorder::addSound(buffer, samplesDecoded, s_ActiveSession->m_ActiveAudioConfig.channelCount,
+                                   s_ActiveSession->m_AudioRenderer->getAudioBufferFormat() == IAudioRenderer::AudioFormat::Float32NE);
         }
         else {
             desiredBufferSize = 0;

@@ -173,7 +173,14 @@ public:
     bool wantsSystemKeys() const { return m_CaptureSystemKeysMode != StreamingPreferences::CSK_OFF; }
     void setWantsSystemKeys(bool wanted);
     void tapKeys(std::initializer_list<short> keyCodes);
+    void zoom(int steps); // positive: closer
     void pasteClipboardText() { performSpecialKeyCombo(KeyComboPasteText); }
+
+    bool reversesScroll() const { return m_ReverseScrollDirection; }
+    void setReverseScroll(bool reversed) { m_ReverseScrollDirection = reversed; }
+    // After the picture restarted: its new size, and the controllers the PC has forgotten
+    void setStreamSize(int width, int height);
+    void reconnectGamepads();
 
     // Cursor drawn by the Mac, so without the video delay (RelayLink::Cursor values).
     // -1: it is in the video.

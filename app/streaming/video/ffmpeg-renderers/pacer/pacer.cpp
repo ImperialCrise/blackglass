@@ -389,6 +389,7 @@ void Pacer::renderFrame(AVFrame* frame)
 
     m_VideoStats->totalRenderTimeUs += (afterRender - beforeRender);
     m_VideoStats->renderedFrames++;
+    IVideoDecoder::s_FrameShown = true;
 
     // Frames counted here as rendered that the renderer finally didn't show
     uint32_t replacedFrames;

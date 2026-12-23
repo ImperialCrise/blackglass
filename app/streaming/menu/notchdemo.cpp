@@ -4,6 +4,7 @@
 #include "notchmenu.h"
 #include "settings/streamingpreferences.h"
 #include "streaming/input/input.h"
+#include "streaming/input/macfunctionkeys.h"
 
 #include <QImage>
 #include <QPainter>
@@ -44,12 +45,22 @@ public:
     }
 
     void pictureMoved(int, bool) override {}
+    void applyTuning(const NotchMenu::Tuning& tuning) override
+    {
+        SDL_Log("Apply %d Mbps, %d fps", tuning.bitrate, tuning.fps);
+        status.tuning = tuning;
+        applied = SDL_GetTicks();
+    }
+    int advisedBitrate(const NotchMenu::Tuning& tuning) override { return tuning.fps >= 60 ? 60 : 30; }
+    void healthWatched(bool watched) override { SDL_Log("Health watched %d", watched); }
+    void cardClicked(const NotchCard&) override {}
     void questionAnswered(bool allowed) override { SDL_Log("Answer %d", allowed); }
 
     NotchMenu::Status status {"Gaming PC", QString::fromUtf8("2560 × 1664, 60 fps")};
     QVector<NotchMenu::Action> actions;
     int opened = 0;
     int samples = 0;
+    Uint32 applied = 0; // 0: nothing to apply
     bool quit = false;
 };
 
@@ -90,8 +101,12 @@ static int savePictures(const QString& folder)
     NotchMenu menu;
     NotchMenu::Status status {"Gaming PC", QString::fromUtf8("2560 × 1664, 60 fps"), true, false, false, true, true, true, true, true};
     status.fps = 60;
+    status.canSharpText = true;
+    status.tuning.bitrate = 80;
+    menu.setAdvice([](const NotchMenu::Tuning&) { return 60; });
     menu.setStatus(status);
     menu.setNotch(162, 32);
+    menu.setBattery(82, false);
     for (int value : {4, 5, 4, 4, 6, 5, 4, 9, 5, 4, 4, 5, 4, 7, 4, 4, 5, 4, 11, 6, 4, 4, 5, 4, 4, 5, 4, 4}) {
         menu.addLatency(value);
     }
@@ -116,7 +131,60 @@ static int savePictures(const QString& folder)
     menu.open();
     const bool small = save("notch-menu.png", 240);
     menu.toggleMore();
-    return island && small && save("notch-menu-more.png", 440) ? 0 : 1;
+    const bool more = save("notch-menu-more.png", 400);
+    menu.openSettings();
+    const bool settings = save("notch-settings.png", 440);
+    menu.closePage();
+    menu.toggleMore();
+
+    // Both sides told: a cover drawn here, so that nothing belongs to anyone
+    QImage cover(160, 160, QImage::Format_ARGB32_Premultiplied);
+    {
+        QPainter painter(&cover);
+        QLinearGradient dusk(0, 0, 160, 160);
+        dusk.setColorAt(0, QColor(0xff, 0x9a, 0x5a));
+        dusk.setColorAt(1, QColor(0x5a, 0x2a, 0x7a));
+        painter.fillRect(cover.rect(), dusk);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0xff, 0xe0, 0x9a));
+        painter.drawEllipse(QPointF(96, 64), 28, 28);
+    }
+    PcMusic music;
+    music.app = "Spotify";
+    music.title = "Midnight Drive";
+    music.artist = "The Long Way Home";
+    music.cover = cover;
+    music.playing = music.next = music.previous = true;
+    music.position = 83;
+    music.duration = 225;
+    menu.setMusic(music);
+    const bool playing = save("notch-music.png", 330);
+    status.health.processor = 23;
+    status.health.graphics = 61;
+    status.health.degrees = 64;
+    status.health.memory = 21;
+    status.health.memoryTotal = 61;
+    status.health.processorName = "Ryzen 7 7700X";
+    status.health.graphicsName = "GeForce RTX 4070";
+    status.hostMs = 3.1;
+    status.decodeMs = 2.4;
+    StreamFacts facts;
+    facts.latency = 29;
+    facts.fps = 60;
+    facts.lostOnTheWay = 6;
+    facts.wifiSignal = -78;
+    status.lost = 6;
+    status.verdict = diagnose(facts);
+    menu.setStatus(status);
+    menu.openHealth();
+    for (int value : {12, 34, 21, 18, 41, 27, 19, 38, 24, 17, 36, 26, 22, 40, 29}) {
+        menu.addLatency(value);
+    }
+    const bool health = save("notch-status.png", 480);
+    menu.close();
+    menu.showCard({NotchCard::Kind::Notification, "Discord", "Sam", "Are you coming tonight? We start at nine", {}, {}});
+    return island && small && more && settings && playing && health && save("notch-notification.png", 170) ? 0 : 1;
 }
 
 // Full screen, window, full screen again: nothing must keep the cursor away from the edges
@@ -168,6 +236,28 @@ static int testCursorZone()
         }
         input.setCaptureActive(false);
     }
+#ifdef Q_OS_DARWIN
+    {
+        // Cmd + F4 without the fn key
+        MacFunctionKeys functionKeys;
+        auto received = [](int keyCode, bool likeKeyboard) {
+            MacFunctionKeys::pressSpotlightKey(keyCode, likeKeyboard);
+            bool f4 = false;
+            for (const Uint32 end = SDL_GetTicks() + 800; !SDL_TICKS_PASSED(SDL_GetTicks(), end);) {
+                SDL_Event event;
+                if (SDL_WaitEventTimeout(&event, 50) && event.type == SDL_KEYDOWN) {
+                    f4 = f4 || (event.key.keysym.scancode == SDL_SCANCODE_F4 && (event.key.keysym.mod & KMOD_GUI));
+                }
+            }
+            SDL_Log("Cmd + F4 as key %d%s: %s", keyCode, likeKeyboard ? " from the keyboard" : "", f4 ? "received" : "lost");
+            return f4;
+        };
+        for (const int keyCode : {129, 131, 177}) {
+            failures += !received(keyCode, false);
+            received(keyCode, true); // to know: macOS may refuse it to a test machine
+        }
+    }
+#endif
     SDL_DestroyWindow(window);
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
     return failures;
@@ -207,6 +297,10 @@ int runNotchDemo()
 
         while (!host.quit) {
             controller.tick();
+            if (host.applied != 0 && SDL_TICKS_PASSED(SDL_GetTicks(), host.applied + 2500)) {
+                host.applied = 0;
+                controller.workDone();
+            }
 
             const Uint32 now = SDL_GetTicks() - start;
             if (automatic) {
@@ -217,7 +311,7 @@ int runNotchDemo()
                     step++;
                 }
                 else if (step == 1 && now > 6500) {
-                    const QPointF point = controller.positionOf(NotchMenu::Action::More);
+                    const QPointF point = controller.positionOf(NotchMenu::Action::OpenSettings);
                     moveTo(point);
                     pushClick(window, (int)point.x(), (int)point.y());
                     step++;
@@ -229,10 +323,16 @@ int runNotchDemo()
                     step++;
                 }
                 else if (step == 3 && now > 10000) {
+                    QPointF point = controller.positionOf(NotchMenu::Action::ClosePage);
+                    moveTo(point);
+                    pushClick(window, (int)point.x(), (int)point.y());
+                    step++;
+                }
+                else if (step == 4 && now > 11000) {
                     moveTo(controller.positionOf(NotchMenu::Action::Quit));
                     step++;
                 }
-                else if (step == 4 && now > 14000) {
+                else if (step == 5 && now > 14000) {
                     QPointF point = controller.positionOf(NotchMenu::Action::Quit);
                     pushClick(window, (int)point.x(), (int)point.y());
                     step++;
