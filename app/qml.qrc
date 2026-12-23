@@ -1,6 +1,8 @@
 <RCC>
     <qresource prefix="/">
         <file>gui/qmldir</file>
+        <file>gui/UpdateCard.qml</file>
+        <file>gui/UpdatePill.qml</file>
         <file>gui/Theme.qml</file>
         <file>gui/PillButton.qml</file>
         <file>gui/Segmented.qml</file>

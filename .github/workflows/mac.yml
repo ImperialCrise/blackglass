@@ -3,7 +3,7 @@ name: Mac
 on:
   push:
     branches: [master]
-    paths-ignore: ['**.md', 'docs/**', 'tools/**', 'pc/**']
+    paths-ignore: ['**.md', 'docs/**', 'tools/**', 'pc/**', 'updates/**']
   pull_request:
   workflow_dispatch:
 
@@ -48,6 +48,7 @@ jobs:
         run: |
           qmltestrunner -platform offscreen -import tools/reconnecttest/imports -input tools/reconnecttest/tst_reconnect.qml
           qmltestrunner -platform offscreen -import tools/preview/mocks -input tools/windowtest/tst_window.qml
+          qmltestrunner -platform offscreen -import tools/preview/mocks -input tools/windowtest/tst_update.qml
 
       - name: Build
         run: bash scripts/build-mac.sh
@@ -86,7 +87,7 @@ jobs:
           QT_QUICK_CONTROLS_MATERIAL_PRIMARY: '#3F51B5'
         run: |
           mkdir -p build/screens
-          for view in on several off empty pairing add settings0 settings2 settings4 settings5 settings6; do
+          for view in on several off empty pairing add settings0 settings2 settings4 settings5 settings6 update; do
             # macOS has no timeout command: a stuck view stops after 20 seconds
             perl -e 'alarm 20; exec @ARGV' qml -I tools/preview/mocks tools/preview/Preview.qml -- $view build/screens/$view.png 2>&1 | grep -v 'Cannot open\|BusyIndicator' || true
             test -s build/screens/$view.png
@@ -107,7 +108,13 @@ jobs:
           screencapture -x build/video.png || true
           code=0; wait %1 || code=$?
           cat build/video.log
-          grep -h 'Display link' /tmp/Moonlight-*.log || true
+          # The picture only freezes now and then: every run counts
+          for i in 2 3 4 5; do
+            again=0; BLACKGLASS_VIDEO_DEMO=1 build/Blackglass.app/Contents/MacOS/Blackglass > build/video-$i.log 2>&1 || again=$?
+            echo "== run $i: code $again"; grep 'sent\|Brightness' build/video-$i.log || true
+            [ $again = 0 ] || code=$again
+          done
+          grep -h 'Display link' $(ls -tr /tmp/Moonlight-*.log) || true
           exit $code
 
       - name: Test the notch menu
@@ -122,6 +129,30 @@ jobs:
           screencapture -x -C build/notch-menu-2.png || true
           code=0; wait %1 || code=$?
           grep -h 'Menu\|Action\|Answer' "$(ls -t /tmp/Moonlight-*.log | head -1)" || true
+          exit $code
+
+      - name: Test real updates
+        if: always()
+        timeout-minutes: 5
+        run: bash tools/updatetest/mac.sh build/Blackglass.app
+
+      - name: Test the choice of the mic and the output
+        if: always()
+        timeout-minutes: 2
+        run: |
+          code=0; BLACKGLASS_SOUND_DEMO=1 build/Blackglass.app/Contents/MacOS/Blackglass > build/sound.log 2>&1 || code=$?
+          grep -h 'Sound:\|audio' "$(ls -t /tmp/Moonlight-*.log | head -1)" || cat build/sound.log
+          exit $code
+
+      - name: Test full screen on other monitors
+        if: always()
+        timeout-minutes: 2
+        run: |
+          clang -fobjc-arc -framework Cocoa tools/screentest/screen.m -o build/screen
+          build/screen 3840 2160 1 45 & build/screen 2560 1440 0 45 & build/screen 3440 1440 0 45 &
+          sleep 4
+          code=0; BLACKGLASS_SCREEN_DEMO="3840x2160 2560x1440 3440x1440" build/Blackglass.app/Contents/MacOS/Blackglass > build/screens.log 2>&1 || code=$?
+          cat build/screens.log
           exit $code
 
       - name: Test the cursor after a trip through a window

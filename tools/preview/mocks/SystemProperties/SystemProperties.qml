@@ -14,6 +14,7 @@ QtObject {
     function startAsyncLoad() {}
     function waitForAsyncLoad() {}
     function refreshDisplays() {}
+    function screenAt(x, y) { return 0 }
     function getNativeResolution(i) { return i === 0 ? Qt.rect(0, 0, 2560, 1664) : Qt.rect(0, 0, 0, 0) }
     function getSafeAreaResolution(i) { return i === 0 ? Qt.rect(0, 0, 2560, 1600) : Qt.rect(0, 0, 0, 0) }
 }

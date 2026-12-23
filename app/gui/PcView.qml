@@ -29,6 +29,9 @@ FocusScope {
     property bool connectAfterWake: false
     property string wakeNote: ""
     property size macPixels: Qt.size(StreamingPreferences.width, StreamingPreferences.height)
+    // The window was moved to another screen, or that screen changed
+    readonly property string screenKey: [Screen.name, Screen.virtualX, Screen.virtualY, Screen.width, Screen.height].join(" ")
+    onScreenKeyChanged: if (StackView.status === StackView.Active) refreshMacPixels()
 
     readonly property var pc: pcs.count > 0 ? pcs.objectAt(Math.min(selectedPc, pcs.count - 1)) : null
     readonly property string pcUuid: pc ? pc.uuid : ""
@@ -133,7 +136,7 @@ FocusScope {
     function refreshMacPixels() {
         if (StreamingPreferences.matchDisplay) {
             SystemProperties.refreshDisplays()
-            var area = SystemProperties.getNativeResolution(0)
+            var area = SystemProperties.getNativeResolution(SystemProperties.screenAt(Screen.virtualX, Screen.virtualY))
             if (area.width > 0) {
                 StreamingPreferences.width = area.width
                 StreamingPreferences.height = area.height

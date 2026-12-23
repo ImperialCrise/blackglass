@@ -60,6 +60,7 @@ QtObject {
     property bool pcNotifications: true
     property bool pcFinished: true
     property bool lockOnLeave: false
+    property bool checkUpdates: true
     property bool gameClips: true
     property bool trackpadGestures: true
     property bool lighterAway: true

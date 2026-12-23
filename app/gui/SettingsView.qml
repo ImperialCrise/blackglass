@@ -2,11 +2,13 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Templates as T
+import QtQuick.Window
 
 import FreeboxWaker 1.0
 import MacDesk 1.0
 import StreamingPreferences 1.0
 import SystemProperties 1.0
+import Updater 1.0
 
 Item {
     id: settingsPage
@@ -106,7 +108,7 @@ Item {
                         property rect safe: Qt.rect(0, 0, 0, 0)
                         text: qsTr("Picture size")
                         hint: StreamingPreferences.matchDisplay
-                              ? qsTr("One Windows pixel for each Mac pixel, right up around the notch (%1 × %2)").arg(full.width).arg(full.height)
+                              ? qsTr("One Windows pixel for each pixel of the screen where Blackglass is (%1 × %2)").arg(full.width).arg(full.height)
                               : StreamingPreferences.width + " × " + StreamingPreferences.height
                         options: {
                             var list = [{ "text": qsTr("Whole screen"), "value": "match" }]
@@ -127,11 +129,16 @@ Item {
                             else if (value === "1440") settingsPage.setSize(2560, 1440, false)
                             else settingsPage.setSize(1920, 1080, false)
                         }
-                        Component.onCompleted: {
+                        // The screen where Blackglass is
+                        readonly property string screenKey: [Screen.name, Screen.virtualX, Screen.virtualY, Screen.width, Screen.height].join(" ")
+                        function measure() {
                             SystemProperties.refreshDisplays()
-                            full = SystemProperties.getNativeResolution(0)
-                            safe = SystemProperties.getSafeAreaResolution(0)
+                            var screen = SystemProperties.screenAt(Screen.virtualX, Screen.virtualY)
+                            full = SystemProperties.getNativeResolution(screen)
+                            safe = SystemProperties.getSafeAreaResolution(screen)
                         }
+                        onScreenKeyChanged: measure()
+                        Component.onCompleted: measure()
                     }
                     SettingChoice {
                         text: qsTr("Frames per second")
@@ -556,6 +563,35 @@ Item {
                             { "text": qsTr("Hardware"), "value": StreamingPreferences.VDS_FORCE_HARDWARE },
                             { "text": qsTr("Software"), "value": StreamingPreferences.VDS_FORCE_SOFTWARE }
                         ]
+                    }
+                    SettingToggle {
+                        visible: Qt.platform.os === "osx"
+                        text: qsTr("Tell me about new versions")
+                        hint: qsTr("Asks GitHub once a day. Nothing is installed without your click.")
+                        pref: "checkUpdates"
+                    }
+                    RowLayout {
+                        visible: Qt.platform.os === "osx"
+                        Layout.topMargin: 20
+                        spacing: 16
+                        PillButton {
+                            enabled: Updater.state !== Updater.Checking
+                            glyph: "update"
+                            text: Updater.available ? qsTr("Update") : qsTr("Look for a new version")
+                            onClicked: Updater.available ? window.showUpdate() : Updater.check(true)
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            text: Updater.state === Updater.Checking ? qsTr("Looking…")
+                                : Updater.available ? "Blackglass " + Updater.version
+                                : Updater.state === Updater.UpToDate ? qsTr("You have the latest version.")
+                                : Updater.problem === Updater.Offline ? qsTr("GitHub does not answer. Try again later.")
+                                : Updater.problem === Updater.Forged ? qsTr("The answer could not be verified. Try again later.") : ""
+                            color: Updater.problem === Updater.None ? Theme.muted : Theme.standby
+                            font.pixelSize: 13
+                            wrapMode: Text.Wrap
+                        }
                     }
                     Text {
                         textFormat: Text.PlainText

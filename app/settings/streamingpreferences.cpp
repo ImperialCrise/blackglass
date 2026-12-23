@@ -71,6 +71,7 @@
 #define SER_LIGHTERAWAY "lighteraway"
 #define SER_TOUCHID "touchid"
 #define SER_MENUBARICON "menubaricon"
+#define SER_CHECKUPDATES "checkupdates"
 #define SER_AWAYWIDTH "awaywidth"
 #define SER_AWAYHEIGHT "awayheight"
 #define SER_AWAYFPS "awayfps"
@@ -162,6 +163,7 @@ void StreamingPreferences::reload()
     trackpadGestures = settings.value(SER_TRACKPADGESTURES, true).toBool();
     lighterAway = settings.value(SER_LIGHTERAWAY, true).toBool();
     touchId = settings.value(SER_TOUCHID, false).toBool();
+    checkUpdates = settings.value(SER_CHECKUPDATES, true).toBool();
     menuBarIcon = settings.value(SER_MENUBARICON, true).toBool();
     m_AwayWidth = settings.value(SER_AWAYWIDTH, 0).toInt();
     m_AwayHeight = settings.value(SER_AWAYHEIGHT, 0).toInt();
@@ -423,6 +425,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_TRACKPADGESTURES, trackpadGestures);
     settings.setValue(SER_LIGHTERAWAY, lighterAway);
     settings.setValue(SER_TOUCHID, touchId);
+    settings.setValue(SER_CHECKUPDATES, checkUpdates);
     settings.setValue(SER_MENUBARICON, menuBarIcon);
     settings.setValue(SER_AWAYWIDTH, m_AwayWidth);
     settings.setValue(SER_AWAYHEIGHT, m_AwayHeight);
@@ -518,6 +521,7 @@ StreamingPreferences::Picture StreamingPreferences::picture(bool away) const
     if (m_AwayWidth > 0 && m_AwayHeight > 0) {
         picture.width = m_AwayWidth;
         picture.height = m_AwayHeight;
+        picture.matchDisplay = false;
     }
     picture.fps = m_AwayFps > 0 ? m_AwayFps : qMin(fps, 60);
     picture.sharpText = m_AwaySharpText;
@@ -530,6 +534,12 @@ StreamingPreferences::Picture StreamingPreferences::picture(bool away) const
 void StreamingPreferences::setPicture(const Picture& picture, bool away)
 {
     if (away) {
+        if (picture.matchDisplay && matchDisplay) {
+            // Both follow the screen, which may be another one now
+            width = picture.width;
+            height = picture.height;
+            emit displayModeChanged();
+        }
         // Same size as at home: keep following it
         const bool same = picture.width == width && picture.height == height;
         m_AwayWidth = same ? 0 : picture.width;

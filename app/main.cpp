@@ -63,6 +63,7 @@
 #include "gui/appmodel.h"
 #include "backend/macdesk.h"
 #include "backend/autoupdatechecker.h"
+#include "backend/updater.h"
 #include "backend/computermanager.h"
 #include "settings/formername.h"
 #include "backend/freeboxwaker.h"
@@ -72,6 +73,8 @@
 #include "streaming/reconnector.h"
 #include "streaming/menu/notchdemo.h"
 #ifdef Q_OS_DARWIN
+#include "streaming/screendemo.h"
+#include "streaming/audio/sounddemo.h"
 #include "streaming/video/videodemo.h"
 #endif
 #include "settings/streamingpreferences.h"
@@ -844,6 +847,12 @@ int main(int argc, char *argv[])
     if (qEnvironmentVariableIsSet("BLACKGLASS_VIDEO_DEMO")) {
         return runVideoDemo();
     }
+    if (qEnvironmentVariableIsSet("BLACKGLASS_SCREEN_DEMO")) {
+        return runScreenDemo();
+    }
+    if (qEnvironmentVariableIsSet("BLACKGLASS_SOUND_DEMO")) {
+        return runSoundDemo();
+    }
 #endif
 
 #ifdef Q_OS_UNIX
@@ -1046,6 +1055,15 @@ int main(int argc, char *argv[])
 
     qmlRegisterSingletonType<LinkWaker>("LinkWaker", 1, 0, "LinkWaker",
                                         [](QQmlEngine*, QJSEngine*) -> QObject* { return new LinkWaker(); });
+
+    qmlRegisterSingletonType<Updater>("Updater", 1, 0, "Updater", [](QQmlEngine*, QJSEngine*) -> QObject* {
+        Updater::Source source = Updater::official();
+        source.language = [] { return StreamingPreferences::getSuffixFromLanguage(StreamingPreferences::get()->language); };
+        Updater* updater = new Updater(source);
+        // Quits as Cmd + Q does, once QML is done with the click
+        QObject::connect(updater, &Updater::installed, qApp, &QCoreApplication::quit, Qt::QueuedConnection);
+        return updater;
+    });
 
     qmlRegisterSingletonType<MacDesk>("MacDesk", 1, 0, "MacDesk",
                                       [](QQmlEngine*, QJSEngine*) -> QObject* { return new MacDesk(); });

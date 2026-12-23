@@ -2,6 +2,7 @@
 #include "../../app/backend/networkpath.h"
 #include "../../app/streaming/input/trackpadgestures.h"
 #include "../../app/streaming/menu/diagnosis.h"
+#include "../../app/streaming/screenfollower.h"
 
 #include <cmath>
 #include <cstdio>
@@ -94,6 +95,21 @@ int main()
     CHECK(NetworkPath::judge(QHostAddress("10.1.1.1"), "utun4", {}).vpn);
     CHECK(!NetworkPath::to("127.0.0.1").away && !NetworkPath::to("127.0.0.1").interface.isEmpty());
     CHECK(!NetworkPath::to("not an address").away);
+
+    using Step = ScreenFollower::Step;
+    const QSize mac(2560, 1664), wide(3440, 1440), uhd(3840, 2160);
+    { ScreenFollower f; f.fitted(mac); CHECK(f.look(mac, mac, 0) == Step::None && !f.isWaiting()); // nothing new
+      f.fitted(uhd); CHECK(f.look(uhd, mac, 1000) == Step::None && f.isWaiting()); // full screen on the monitor
+      CHECK(f.look(uhd, mac, 1500) == Step::None && f.look(uhd, mac, 1700) == Step::NewPicture);
+      CHECK(f.look(uhd, mac, 5000) == Step::None && !f.isWaiting()); // asked once only
+      CHECK(f.look(uhd, uhd, 6000) == Step::None);
+      f.fitted(mac); f.look(mac, uhd, 7000); CHECK(f.look(mac, uhd, 7700) == Step::NewPicture); } // and back
+    { ScreenFollower f; f.fitted(uhd); f.look(mac, uhd, 0); CHECK(f.look(mac, uhd, 700) == Step::Refit); // the cable was pulled out
+      f.fitted(mac); f.look(mac, uhd, 800); CHECK(f.look(mac, uhd, 1400) == Step::None && f.look(mac, uhd, 1500) == Step::NewPicture); }
+    { ScreenFollower f; f.fitted(mac); f.look(wide, mac, 0); f.look(uhd, mac, 600); // screens settling down
+      CHECK(f.look(uhd, mac, 900) == Step::None && f.look(mac, mac, 1000) == Step::None && !f.isWaiting());
+      f.look(uhd, mac, 0xFFFFFF00u); CHECK(f.look(uhd, mac, 0x00000300u) == Step::Refit); } // the clock starts over
+    CHECK(ScreenFollower().look(QSize(), mac, 9000) == Step::None);
 
     using Swipe = SwipeReader::Swipe;
     CHECK(slide(0, 0.4) == Swipe::Up && slide(0, -0.4) == Swipe::Down && slide(0.3, 0) == Swipe::Right && slide(-0.3, 0.05) == Swipe::Left);

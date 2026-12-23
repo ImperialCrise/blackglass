@@ -2,6 +2,7 @@
 
 #include "diagnosis.h"
 #include "pcnews.h"
+#include "sounddevices.h"
 
 #include <QImage>
 #include <QElapsedTimer>
@@ -69,6 +70,10 @@ public:
         // The page that tells how the PC is doing
         OpenHealth,
         FixIt,
+        // The page that chooses the mic and the output
+        OpenSound,
+        PickInput,
+        PickOutput,
         // Answers to a question
         NotNow,
         Allow
@@ -118,6 +123,7 @@ public:
         double hostMs = -1, decodeMs = -1; // time spent on each frame, on the PC then here
         PcHealth health {};
         Verdict verdict {};
+        SoundList inputs {}, outputs {}; // those of the Mac
     };
 
     NotchMenu();
@@ -143,9 +149,15 @@ public:
     // The settings page slides in over the menu. Its picture settings are only a draft until they are applied.
     void openSettings();
     void openHealth();
+    void openSound();
     void closePage();
     bool isInPage() const { return isOpen() && m_Page != Page::Menu; }
     bool isInHealth() const { return isOpen() && m_Page == Page::Health; }
+    bool isInSound() const { return isOpen() && m_Page == Page::Sound; }
+    // After PickInput or PickOutput; empty: the one of macOS
+    QString pickedDevice() const;
+    // On the sound page, for long lists
+    void wheel(const QPointF& point, double lines);
     // Opens the settings with a lighter picture ready to be applied
     void proposeFix(Verdict::Fix fix);
     // Does what a button of the page asks for, if the menu can do it alone
@@ -236,12 +248,12 @@ public:
     QImage render(double scale, const QRectF& area = QRectF(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT));
 
     // For tests
-    QPointF centerOf(Action action) const;
+    QPointF centerOf(Action action, int slot = 0) const;
 
 private:
     enum class State { Hidden, Island, Handle, Peek, Notice, Mode, Work, Question, Card, Open };
-    enum class Kind { Segment, Toggle, Tile, Plain, Danger, More, Live, Link, Back, Slider, Apply, Player, Zone };
-    enum class Page { Menu, Settings, Health };
+    enum class Kind { Segment, Toggle, Tile, Plain, Danger, More, Live, Link, Back, Slider, Apply, Player, Zone, Round, Device };
+    enum class Page { Menu, Settings, Health, Sound };
 
     struct Spring {
         double value = 0;
@@ -260,6 +272,7 @@ private:
         QString label;
         double glow;
         QString hint; // what the button does, shown while pointing at it
+        int slot = -1; // in a list of devices, 0 for the one of macOS
     };
 
     void rest();
@@ -275,7 +288,7 @@ private:
     double sheetHeight() const;
     void refreshLink();
     bool clips() const { return m_Status.canClip && !m_Status.desktopMouse; }
-    static Page pageOf(int row) { return row >= HEALTH_ROW ? Page::Health : row >= SETTINGS_ROW ? Page::Settings : Page::Menu; }
+    static Page pageOf(int row) { return row >= SOUND_ROW ? Page::Sound : row >= HEALTH_ROW ? Page::Health : row >= SETTINGS_ROW ? Page::Settings : Page::Menu; }
     void openPage(Page page);
     // Where a button is right now: the music makes room for itself
     QRectF place(const Item& item) const;
@@ -295,6 +308,19 @@ private:
     double gaugeTarget(int index) const;
     QString fixText() const;
     void setBitrateAt(double x);
+    void refreshSounds();
+    Action pick(int index);
+    bool isPicked(const Item& item) const;
+    bool isInList(const Item& item) const;
+    void revealFocused();
+    double scrollOf(const Item& item) const;
+    bool isSoundMoving() const;
+    void advanceSound(double seconds);
+    bool canChooseSound() const { return !m_Inputs.devices.isEmpty() || !m_Outputs.devices.isEmpty(); }
+    void paintSoundCards(QPainter& painter) const;
+    void paintSoundEdges(QPainter& painter) const;
+    void paintSoundButton(QPainter& painter, const Item& item) const;
+    void paintDeviceLine(QPainter& painter, const Item& item, const QRectF& rect) const;
     void change(const Tuning& draft);
     void paintNetwork(QPainter& painter) const;
     // In a window, the menu bar of the Mac already tells
@@ -334,7 +360,7 @@ private:
     void paintItem(QPainter& painter, int index) const;
     void paintIcon(QPainter& painter, Action action, const QPointF& center, const QColor& color) const;
 
-    static constexpr int SETTINGS_ROW = 10, HEALTH_ROW = 20;
+    static constexpr int SETTINGS_ROW = 10, HEALTH_ROW = 20, SOUND_ROW = 30;
     static constexpr int GAUGES = 4;
 
     State m_State = State::Hidden;
@@ -380,6 +406,12 @@ private:
     double m_CardContent = 0;
     double m_CardTime = 0;
     double m_Gauges[GAUGES] = {};
+    SoundList m_Inputs, m_Outputs; // those the buttons were made for
+    double m_InputThumb = 0, m_OutputThumb = 0; // which line is lit, on its way to the next one
+    double m_InputScroll = 0, m_OutputScroll = 0, m_InputGoal = 0, m_OutputGoal = 0; // in lines
+    double m_WheelLeft = 0;
+    bool m_PickedInput = false;
+    int m_PickedSlot = 0;
     int m_Battery = -1; // in %
     bool m_Plugged = false;
     double m_BatteryLevel = 0; // where it is drawn: it fills up as the menu opens

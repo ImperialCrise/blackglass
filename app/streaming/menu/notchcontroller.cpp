@@ -111,10 +111,10 @@ QPointF NotchController::toCanvas(int x, int y) const
     return QPointF((x - rect.x()) * scale, y * scale);
 }
 
-QPointF NotchController::positionOf(NotchMenu::Action action) const
+QPointF NotchController::positionOf(NotchMenu::Action action, int slot) const
 {
     QRectF rect = canvasRect();
-    return rect.topLeft() + m_Menu.centerOf(action) * (rect.width() / NotchMenu::CANVAS_WIDTH);
+    return rect.topLeft() + m_Menu.centerOf(action, slot) * (rect.width() / NotchMenu::CANVAS_WIDTH);
 }
 
 void NotchController::updateCursor(bool overItem)
@@ -301,6 +301,10 @@ bool NotchController::handleWheel(const SDL_MouseWheelEvent& event)
     SDL_GetGlobalMouseState(&x, &y);
     SDL_GetWindowPosition(m_Window, &windowX, &windowY);
     const QPointF point = toCanvas(x - windowX, y - windowY);
+    if (m_Menu.isInSound()) {
+        m_Menu.wheel(point, event.preciseY);
+        return true;
+    }
     const bool inStrip = m_Offset > 0 && point.y() <= m_Menu.topInset();
     const bool mine = m_Menu.isOpen() || m_InQuestion || (isHoverable() && (m_Menu.isOnNotch(point) || inStrip));
     if (m_Menu.topInset() <= 0 || !(mine || (m_WheelDone && event.timestamp - m_WheelLast < WHEEL_PAUSE_MS))) {
@@ -521,6 +525,16 @@ static QString tuningText(const NotchMenu::Tuning& tuning)
     return phrase("%1 Mbps").arg(tuning.bitrate) + ", " + phrase("%1 fps").arg(tuning.fps);
 }
 
+void NotchController::showWork(const QString& title, const QString& detail)
+{
+    if (m_Menu.isOpen()) {
+        closeMenu();
+    }
+    enterQuestion(false);
+    refreshNotch();
+    m_Menu.showWork(title, detail);
+}
+
 void NotchController::workDone()
 {
     if (m_Menu.isWorking()) {
@@ -590,6 +604,11 @@ void NotchController::run(NotchMenu::Action action)
             closeMenu();
         }
         m_Host->menuAction(action);
+        break;
+    case NotchMenu::Action::PickInput:
+    case NotchMenu::Action::PickOutput:
+        m_Host->soundChosen(action == NotchMenu::Action::PickInput, m_Menu.pickedDevice());
+        m_Menu.setStatus(m_Host->menuStatus());
         break;
     case NotchMenu::Action::ToggleKeyboard:
     case NotchMenu::Action::ToggleStats:

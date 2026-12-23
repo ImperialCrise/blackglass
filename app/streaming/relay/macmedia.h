@@ -19,7 +19,7 @@ public:
     struct Events {
         std::function<void(const QByteArray&)> sound; // mono, 48 kHz, 16 bits
         std::function<void(const QByteArray&, bool keyframe)> video; // H.264
-        std::function<void()> micChanged; // headset plugged or unplugged
+        std::function<void(bool standard)> micChanged; // chosen, plugged or unplugged; standard: macOS changed its own
     };
 
     explicit MacMedia(const Events& events);
@@ -32,9 +32,11 @@ public:
     // The answer arrives later, on a macOS thread
     static void requestAccess(Device device, std::function<void(bool granted)> answered);
 
-    // Follows the input chosen in macOS. Call from a single thread.
+    // The mic chosen in the notch, otherwise the one of macOS. Call from a single thread.
     bool startMic();
     void stopMic();
+    // After micChanged: false if the right mic is already on
+    bool isMicOutdated(bool standardChanged) const;
     void startCamera();
     void stopCamera();
     void requestKeyframe();

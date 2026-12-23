@@ -204,6 +204,7 @@ SOURCES += \
     streaming/menu/miniwindow.cpp \
     streaming/menu/notchmenu.cpp \
     streaming/menu/notchnews.cpp \
+    streaming/menu/notchsound.cpp \
     streaming/menu/notchcontroller.cpp \
     streaming/menu/notchdemo.cpp \
     streaming/relay/relaylink.cpp \
@@ -217,6 +218,7 @@ SOURCES += \
     streaming/bandwidth.cpp \
     streaming/streamutils.cpp \
     backend/autoupdatechecker.cpp \
+    backend/updater.cpp \
     path.cpp \
     settings/mappingmanager.cpp \
     gui/sdlgamepadkeynavigation.cpp \
@@ -269,8 +271,11 @@ HEADERS += \
     streaming/relay/relaylink.h \
     streaming/relay/screenshotwatcher.h \
     streaming/relay/macmedia.h \
+    streaming/relay/macsound.h \
+    streaming/menu/sounddevices.h \
     streaming/relay/macbridge.h \
     streaming/displaymode.h \
+    streaming/screenfollower.h \
     streaming/audio/renderers/renderer.h \
     streaming/audio/renderers/sdl.h \
     gui/computermodel.h \
@@ -279,6 +284,7 @@ HEADERS += \
     streaming/bandwidth.h \
     streaming/streamutils.h \
     backend/autoupdatechecker.h \
+    backend/updater.h \
     path.h \
     settings/mappingmanager.h \
     gui/sdlgamepadkeynavigation.h \
@@ -458,22 +464,28 @@ macx {
     SOURCES += \
         streaming/input/macfunctionkeys_mac.mm \
         backend/macdesk_mac.mm \
+        backend/updater_mac.mm \
         streaming/input/trackpadgestures_mac.mm \
         streaming/menu/miniwindow_mac.mm \
         streaming/menu/notchlayer_mac.mm \
         streaming/video/cliprecorder_mac.mm \
         streaming/relay/macmedia_mac.mm \
+        streaming/relay/macsound_mac.mm \
         streaming/video/ffmpeg-renderers/vt_base.mm \
         streaming/video/ffmpeg-renderers/vt_avsamplelayer.mm \
         streaming/video/ffmpeg-renderers/vt_metal.mm \
+        streaming/screendemo.cpp \
+        streaming/audio/sounddemo_mac.mm \
         streaming/video/videodemo.cpp
 
     HEADERS += \
         streaming/video/ffmpeg-renderers/vt.h \
+        streaming/screendemo.h \
+        streaming/audio/sounddemo.h \
         streaming/video/videodemo.h
 }
 !macx {
-    SOURCES += streaming/menu/notchlayer_none.cpp streaming/relay/macmedia_none.cpp streaming/video/cliprecorder_none.cpp
+    SOURCES += streaming/menu/notchlayer_none.cpp streaming/relay/macmedia_none.cpp streaming/relay/macsound_none.cpp streaming/video/cliprecorder_none.cpp
 }
 discord-rpc {
     message(Discord integration enabled)

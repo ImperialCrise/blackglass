@@ -1,8 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import Updater 1.0
 
 // Usage: qml -I tools/preview/mocks tools/preview/Preview.qml -- <state> <image.png>
-// States: on, several, busy, off, waking, unpaired, pairing, empty, settings0 to settings6, add, adding, addko
+// States: on, several, busy, off, waking, unpaired, pairing, empty, settings0 to settings6, add, adding, addko,
+// update, updating (closed card), update1 (progress), update2 to update4 (problems)
 QtObject {
     id: preview
     property string initialView: Qt.resolvedUrl("../../app/gui/PcView.qml")
@@ -48,6 +50,11 @@ QtObject {
                     field.text = " 192.168.1.20 "
                     field.Keys.returnPressed(null)
                 }
+            }
+            if (scenario.indexOf("updat") === 0) {
+                Updater.state = scenario === "updating" || scenario === "update1" ? Updater.Downloading : Updater.Available
+                Updater.problem = { "update2": Updater.Offline, "update3": Updater.Forged, "update4": Updater.NotAllowed }[scenario] || Updater.None
+                if (scenario !== "updating" && scenario !== "updated") win.showUpdate()
             }
             if (scenario === "pairing") stack.currentItem.pair()
             if (scenario.indexOf("settings") === 0) {

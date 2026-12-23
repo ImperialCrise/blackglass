@@ -291,11 +291,21 @@ bool StreamUtils::getNativeDesktopMode(int displayIndex, SDL_DisplayMode* mode, 
         return false;
     }
     CFIndex count = CFArrayGetCount(modeList);
-    for (CFIndex i = 0; i < count; i++) {
-        auto cgMode = (CGDisplayModeRef)(CFArrayGetValueAtIndex(modeList, i));
-        if ((CGDisplayModeGetIOFlags(cgMode) & kDisplayModeNativeFlag) != 0) {
-            mode->w = static_cast<int>(CGDisplayModeGetWidth(cgMode));
-            mode->h = static_cast<int>(CGDisplayModeGetHeight(cgMode));
+    // External screens may have several native modes, such as 1920x1080 (Retina) and 3840x2160 for the same
+    // 4K panel: the largest one counts its pixels. Some have none: then the largest mode without scaling.
+    for (const bool native : {true, false}) {
+        for (CFIndex i = 0; i < count; i++) {
+            auto cgMode = (CGDisplayModeRef)(CFArrayGetValueAtIndex(modeList, i));
+            const int width = static_cast<int>(CGDisplayModeGetWidth(cgMode));
+            const int height = static_cast<int>(CGDisplayModeGetHeight(cgMode));
+            const bool fits = native ? (CGDisplayModeGetIOFlags(cgMode) & kDisplayModeNativeFlag) != 0
+                                     : static_cast<int>(CGDisplayModeGetPixelWidth(cgMode)) == width;
+            if (fits && qint64(width) * height > qint64(mode->w) * mode->h) {
+                mode->w = width;
+                mode->h = height;
+            }
+        }
+        if (mode->w != 0) {
             break;
         }
     }
@@ -303,8 +313,8 @@ bool StreamUtils::getNativeDesktopMode(int displayIndex, SDL_DisplayMode* mode, 
     if (mode->w == 0 || mode->h == 0) {
         CGDisplayModeRef currentMode = CGDisplayCopyDisplayMode(displayIds[displayIndex]);
         if (currentMode != nullptr) {
-            mode->w = static_cast<int>(CGDisplayModeGetWidth(currentMode));
-            mode->h = static_cast<int>(CGDisplayModeGetHeight(currentMode));
+            mode->w = static_cast<int>(CGDisplayModeGetPixelWidth(currentMode));
+            mode->h = static_cast<int>(CGDisplayModeGetPixelHeight(currentMode));
             CGDisplayModeRelease(currentMode);
         }
     }

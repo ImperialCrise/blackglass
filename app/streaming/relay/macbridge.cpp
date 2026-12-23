@@ -45,8 +45,11 @@ MacBridge::MacBridge(const QString& host, const RelayLink::Identity& identity, S
     MacMedia::Events media;
     media.sound = [this](const QByteArray& samples) { m_Link->sendSound(samples); };
     media.video = [this](const QByteArray& image, bool keyframe) { m_Link->sendVideo(image, keyframe); };
-    media.micChanged = [this] {
-        m_Link->post([this] {
+    media.micChanged = [this](bool standard) {
+        m_Link->post([this, standard] {
+            if (!m_Media->isMicOutdated(standard)) {
+                return;
+            }
             m_Media->stopMic();
             m_MicLive = false;
             reapply();

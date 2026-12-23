@@ -1,4 +1,5 @@
 #include "macmedia.h"
+#include "macsound.h"
 #include "settings/phrases.h"
 
 #include "SDL_compat.h"
@@ -216,18 +217,9 @@ static void videoEncoded(void* camera, void*, OSStatus status, VTEncodeInfoFlags
 struct MacMedia::Private {
     Events events;
     AudioQueueRef mic = nullptr;
+    QString micId; // empty: the one of macOS
     BlackglassCamera* camera = nil;
 };
-
-static const AudioObjectPropertyAddress DEFAULT_INPUT = {
-    kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
-};
-
-static OSStatus defaultInputChanged(AudioObjectID, UInt32, const AudioObjectPropertyAddress*, void* events)
-{
-    ((MacMedia::Events*)events)->micChanged();
-    return noErr;
-}
 
 static void soundReady(void* events, AudioQueueRef queue, AudioQueueBufferRef buffer, const AudioTimeStamp*, UInt32, const AudioStreamPacketDescription*)
 {
@@ -241,12 +233,12 @@ MacMedia::MacMedia(const Events& events) : d(new Private)
 {
     d->events = events;
     d->camera = [[BlackglassCamera alloc] initWithCallback:events.video];
-    AudioObjectAddPropertyListener(kAudioObjectSystemObject, &DEFAULT_INPUT, defaultInputChanged, &d->events);
+    MacSound::watchInput(events.micChanged);
 }
 
 MacMedia::~MacMedia()
 {
-    AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &DEFAULT_INPUT, defaultInputChanged, &d->events);
+    MacSound::watchInput({});
     stopMic();
     [d->camera stopAndWait];
     [d->camera release];
@@ -295,8 +287,17 @@ bool MacMedia::startMic()
     format.mBytesPerFrame = format.mBytesPerPacket = 2;
     format.mFramesPerPacket = 1;
 
-    // With no device imposed, macOS takes the default input and converts by itself
+    // With no device imposed, macOS takes the default input. It converts by itself either way.
     OSStatus status = AudioQueueNewInput(&format, soundReady, &d->events, nullptr, nullptr, 0, &d->mic);
+    d->micId = MacSound::wanted(MacSound::Way::Input).id;
+    if (status == noErr && !d->micId.isEmpty()) {
+        CFStringRef id = d->micId.toCFString();
+        const OSStatus imposed = AudioQueueSetProperty(d->mic, kAudioQueueProperty_CurrentDevice, &id, sizeof(id));
+        CFRelease(id);
+        if (imposed != noErr) {
+            NSLog(@"Chosen microphone refused: %d", (int)imposed);
+        }
+    }
     for (int i = 0; status == noErr && i < 6; i++) {
         AudioQueueBufferRef buffer;
         status = AudioQueueAllocateBuffer(d->mic, SOUND_BYTES, &buffer);
@@ -321,6 +322,12 @@ void MacMedia::stopMic()
         AudioQueueDispose(d->mic, true);
         d->mic = nullptr;
     }
+}
+
+bool MacMedia::isMicOutdated(bool standardChanged) const
+{
+    const QString wanted = MacSound::wanted(MacSound::Way::Input).id;
+    return d->mic == nullptr || wanted != d->micId || (standardChanged && wanted.isEmpty());
 }
 
 void MacMedia::startCamera()

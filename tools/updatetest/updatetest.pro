@@ -1,0 +1,11 @@
+QT += core gui network
+CONFIG += console c++17
+CONFIG -= app_bundle debug_and_release
+QMAKE_MACOSX_DEPLOYMENT_TARGET = 13.0
+TARGET = updatetest
+INCLUDEPATH += $$PWD/../../libs/mac/include
+LIBS += -L$$PWD/../../libs/mac/lib -lcrypto.3 -framework Foundation
+QMAKE_RPATHDIR += $$PWD/../../libs/mac/lib
+SOURCES += test.cpp ../../app/backend/updater.cpp
+OBJECTIVE_SOURCES += ../../app/backend/updater_mac.mm
+HEADERS += ../../app/backend/updater.h

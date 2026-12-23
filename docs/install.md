@@ -42,8 +42,10 @@ The microphone and camera stay off until a Windows app needs them: the notch the
 
 1. Download `Blackglass.zip` from the [releases](https://github.com/ImperialCrise/blackglass/releases), open it, and drag **Blackglass** into **Applications**.
 2. Open it. macOS says it cannot check the app, because it is not signed with a paid Apple certificate. Close the message.
-3. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**. You only do this once per version.
+3. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**. You only do this once: later versions install from the app.
 4. When macOS asks for access to the **local network**, click **Allow**. Without it, Blackglass cannot find the PC.
+
+**Later versions:** an **Update** button appears at the top of Blackglass when one is out. It checks that the download is authentic, replaces the app and opens it again. Your PC stays paired. The old version goes to the Trash. You can turn this off in **Settings → App**.
 
 ## 4. Connect them
 
@@ -73,7 +75,7 @@ A PC monitor rarely has the shape of a MacBook screen. A virtual screen fixes th
 exactly your Mac's pixels, and it also works with the monitor off or unplugged.
 
 1. Install [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver).
-2. Add your Mac's resolution to its settings. Blackglass shows it in **Settings → Picture**, for example 2560 × 1664 on a MacBook Air 13".
+2. Add your Mac's resolution to its settings. Blackglass shows it in **Settings → Picture**, for example 2560 × 1664 on a MacBook Air 13". If you plug monitors into the Mac, add their resolutions too, such as 3840 × 2160: Blackglass asks for the size of the screen it is on.
 3. In the companion's panel, click **Advanced**, open **Configuration → Audio/Video**, set the display to the virtual one, and choose to activate **only** that display during a session.
 4. In Blackglass, keep **Whole screen** selected in **Settings → Picture**, and **Match the PC resolution** on in **Settings → App**.
 
@@ -120,6 +122,7 @@ The wake signal does not travel through a VPN. Something that stays on at home h
 | The picture stutters although the connection is fast | AirDrop and AirPlay make the Mac leave the Wi-Fi for a moment, twice a second. Blackglass tells you when it happens. Turn off AirDrop and AirPlay Receiver in **System Settings → General → AirDrop & Handoff**, or plug in a network cable. |
 | The PC does not appear | Allow Blackglass in **System Settings → Privacy & Security → Local Network**, then add the PC by its IP address. Public and guest Wi-Fi networks often block devices from seeing each other. |
 | The picture stutters | Turn off **Low Power Mode** on the Mac: it halves the frame rate. Then lower the bitrate. Prefer 5 GHz Wi-Fi, and a cable on the PC. |
+| Black bars, or a picture that does not fill a monitor plugged into the Mac | Add the resolution of this monitor to the virtual screen of the PC (step 5), then reconnect. |
 | Text looks blurry | Turn on **Sharp text (4:4:4)** and pick **Whole screen**. In Windows, choose the scaling you like: 150 % suits a MacBook. |
 | The mouse spins or gets stuck in a game | Switch to **Game** in the menu. |
 | A game ignores the mouse | See [the virtual USB mouse](https://github.com/ImperialCrise/blackglass-companion#virtual-usb-mouse). Keep it off for online games with anti-cheat. |

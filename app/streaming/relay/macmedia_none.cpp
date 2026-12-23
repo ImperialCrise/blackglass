@@ -8,6 +8,7 @@ MacMedia::Access MacMedia::access(Device) { return Access::Denied; }
 void MacMedia::requestAccess(Device, std::function<void(bool)>) {}
 bool MacMedia::startMic() { return false; }
 void MacMedia::stopMic() {}
+bool MacMedia::isMicOutdated(bool) const { return false; }
 void MacMedia::startCamera() {}
 void MacMedia::stopCamera() {}
 void MacMedia::requestKeyframe() {}

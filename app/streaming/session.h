@@ -16,6 +16,8 @@
 #include "settings/streamingpreferences.h"
 #include "input/input.h"
 #include "menu/notchmenu.h"
+#include "displaymode.h"
+#include "screenfollower.h"
 #include "video/decoder.h"
 #include "audio/renderers/renderer.h"
 #include "video/overlaymanager.h"
@@ -211,6 +213,10 @@ private:
                              int& width, int& height);
 
     void toggleFullscreen();
+    void fitScreen(); // to call right before full screen
+    void measureScreen();
+    bool followScreen(NotchController* menu); // like beginRestart()
+    void bringMainWindowHere();
 
     void notifyMouseEmulationMode(bool enabled);
 
@@ -312,6 +318,11 @@ private:
     NetworkPath m_Path;
     QSize m_ExactSize; // of the Mac screen, in pixels
     bool m_StartedExact = false;
+    // One picture dot = one pixel, as long as the picture is in full screen
+    std::unique_ptr<PixelPerfectDisplay> m_PixelPerfect;
+    ScreenFollower m_ScreenFollower;
+    static inline QSize s_RefusedScreen; // the PC could not show this size: do not ask again by ourselves
+    Uint32 m_LastScreenLook = 0;
     bool m_TuningRequested = false;
     NotchMenu::Tuning m_RequestedTuning;
     std::atomic<bool> m_Restarting {false}; // no connection: nothing may be sent

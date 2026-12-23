@@ -6,6 +6,8 @@
 #ifdef Q_OS_DARWIN
 #include <ApplicationServices/ApplicationServices.h>
 
+#include <cstdlib>
+
 static bool apply(CGDirectDisplayID display, CGDisplayModeRef mode)
 {
     CGDisplayConfigRef config;
@@ -43,16 +45,21 @@ PixelPerfectDisplay::PixelPerfectDisplay(SDL_Window* window, int streamWidth, in
     CFArrayRef modes = CGDisplayCopyAllDisplayModes(displays[index], options);
     CFRelease(options);
 
-    // Exact Retina mode: two pixels per point, on the whole panel
+    // Every pixel of the panel. On the Mac's own screen, only the Retina mode: two pixels per point.
+    // External screens may also show one pixel per point, and usually do so already.
+    const bool builtIn = CGDisplayIsBuiltin(displays[index]);
     auto exact = [&](CGDisplayModeRef mode) {
         return (int)CGDisplayModeGetPixelWidth(mode) == native.w && (int)CGDisplayModeGetPixelHeight(mode) == native.h &&
-               (int)CGDisplayModeGetWidth(mode) * 2 == native.w;
+               (!builtIn || (int)CGDisplayModeGetWidth(mode) * 2 == native.w);
     };
+    // The closest to the size the user chose for this screen, then the smoothest
+    auto distance = [&](CGDisplayModeRef mode) { return std::abs((int)CGDisplayModeGetWidth(mode) - (int)CGDisplayModeGetWidth(current)); };
     CGDisplayModeRef best = nullptr;
     for (CFIndex i = 0; modes != nullptr && !exact(current) && i < CFArrayGetCount(modes); i++) {
         auto mode = (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, i);
         if (exact(mode) && CGDisplayModeIsUsableForDesktopGUI(mode) &&
-                (best == nullptr || CGDisplayModeGetRefreshRate(mode) > CGDisplayModeGetRefreshRate(best))) {
+                (best == nullptr || distance(mode) < distance(best) ||
+                 (distance(mode) == distance(best) && CGDisplayModeGetRefreshRate(mode) > CGDisplayModeGetRefreshRate(best)))) {
             best = mode;
         }
     }

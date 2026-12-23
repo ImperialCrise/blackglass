@@ -147,6 +147,11 @@ void SystemProperties::updateDecoderProperties(bool hasHardwareAcceleration, boo
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
 
+int SystemProperties::screenAt(int x, int y)
+{
+    return qMax(0, int(monitorPositions.indexOf(QPoint(x, y))));
+}
+
 QRect SystemProperties::getNativeResolution(int displayIndex)
 {
     // Returns default constructed QRect if out of bounds
@@ -229,6 +234,7 @@ void SystemProperties::refreshDisplays()
         return;
     }
 
+    monitorPositions.clear();
     monitorNativeResolutions.clear();
     monitorSafeAreaResolutions.clear();
     monitorRefreshRates.clear();
@@ -243,6 +249,9 @@ void SystemProperties::refreshDisplays()
                 // Keep these lists compact because their QML consumers iterate until
                 // the first empty entry. Inserting by SDL display index is invalid if
                 // an earlier display was skipped (for example, a >8K virtual display).
+                SDL_Rect bounds = {};
+                SDL_GetDisplayBounds(displayIndex, &bounds);
+                monitorPositions.append(QPoint(bounds.x, bounds.y));
                 monitorNativeResolutions.append(QRect(0, 0, desktopMode.w, desktopMode.h));
                 monitorSafeAreaResolutions.append(QRect(0, 0, safeArea.w, safeArea.h));
             }

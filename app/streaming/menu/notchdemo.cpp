@@ -51,6 +51,7 @@ public:
         status.tuning = tuning;
         applied = SDL_GetTicks();
     }
+    void soundChosen(bool input, const QString& device) override { (input ? status.inputs : status.outputs).chosen = device; }
     int advisedBitrate(const NotchMenu::Tuning& tuning) override { return tuning.fps >= 60 ? 60 : 30; }
     void healthWatched(bool watched) override { SDL_Log("Health watched %d", watched); }
     void cardClicked(const NotchCard&) override {}
@@ -103,6 +104,9 @@ static int savePictures(const QString& folder)
     status.fps = 60;
     status.canSharpText = true;
     status.tuning.bitrate = 80;
+    using Kind = SoundDevice::Kind;
+    status.inputs = {{{"1", "MacBook Air Microphone", Kind::BuiltIn}, {"2", "AirPods Pro", Kind::Bluetooth}, {"3", "USB Microphone", Kind::Other}}, "3", "MacBook Air Microphone"};
+    status.outputs = {{{"4", "MacBook Air Speakers", Kind::BuiltIn}, {"5", "AirPods Pro", Kind::Bluetooth}, {"6", "Studio Monitor", Kind::Screen}}, "5", "MacBook Air Speakers"};
     menu.setAdvice([](const NotchMenu::Tuning&) { return 60; });
     menu.setStatus(status);
     menu.setNotch(162, 32);
@@ -134,6 +138,8 @@ static int savePictures(const QString& folder)
     const bool more = save("notch-menu-more.png", 400);
     menu.openSettings();
     const bool settings = save("notch-settings.png", 440);
+    menu.openSound();
+    const bool sound = save("notch-sound.png", 440);
     menu.closePage();
     menu.toggleMore();
 
@@ -184,7 +190,7 @@ static int savePictures(const QString& folder)
     const bool health = save("notch-status.png", 480);
     menu.close();
     menu.showCard({NotchCard::Kind::Notification, "Discord", "Sam", "Are you coming tonight? We start at nine", {}, {}});
-    return island && small && more && settings && playing && health && save("notch-notification.png", 170) ? 0 : 1;
+    return island && small && more && settings && sound && playing && health && save("notch-notification.png", 170) ? 0 : 1;
 }
 
 // Full screen, window, full screen again: nothing must keep the cursor away from the edges

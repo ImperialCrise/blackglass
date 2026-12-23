@@ -191,6 +191,16 @@ void Session::arDecodeAndPlaySample(char* sampleData, int sampleLength)
         return;
     }
 
+    // Another output was chosen: no need to wait before opening it
+    const bool moved = s_ActiveSession->m_AudioRenderer != nullptr && s_ActiveSession->m_AudioRenderer->isOutdated();
+    if (moved) {
+        opus_multistream_decoder_destroy(s_ActiveSession->m_OpusDecoder);
+        s_ActiveSession->m_OpusDecoder = nullptr;
+
+        delete s_ActiveSession->m_AudioRenderer;
+        s_ActiveSession->m_AudioRenderer = nullptr;
+    }
+
     if (s_ActiveSession->m_AudioRenderer != nullptr) {
         int sampleSize = s_ActiveSession->m_AudioRenderer->getAudioBufferSampleSize();
         int frameSize = sampleSize * s_ActiveSession->m_ActiveAudioConfig.channelCount;
@@ -244,7 +254,7 @@ void Session::arDecodeAndPlaySample(char* sampleData, int sampleLength)
     // to avoid thrashing if the audio device is unavailable. It is
     // safe to reinitialize here because we can't be torn down while
     // the audio decoder/playback thread is still alive.
-    if (s_ActiveSession->m_AudioRenderer == nullptr && (s_ActiveSession->m_AudioSampleCount % 200) == 0) {
+    if (s_ActiveSession->m_AudioRenderer == nullptr && (moved || (s_ActiveSession->m_AudioSampleCount % 200) == 0)) {
         // Since we're doing this inline and audio initialization takes time, we need
         // to drop samples to account for the time we've spent blocking audio rendering
         // so we return to real-time playback and don't accumulate latency.

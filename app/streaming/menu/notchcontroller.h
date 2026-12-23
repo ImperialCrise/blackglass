@@ -23,6 +23,8 @@ public:
     virtual void menuAction(NotchMenu::Action action) = 0;
     // Restarts the picture with these settings; NotchController::workDone() when it is back
     virtual void applyTuning(const NotchMenu::Tuning& tuning) = 0;
+    // Among those of the status; empty: the one of macOS
+    virtual void soundChosen(bool input, const QString& device) = 0;
     virtual int advisedBitrate(const NotchMenu::Tuning& tuning) = 0; // in Mbps
     // The page about the PC is on screen: its figures are worth measuring
     virtual void healthWatched(bool watched) = 0;
@@ -54,6 +56,7 @@ public:
     // The PC shows something useful behind the notch. Call on each round.
     void setRoomWanted(bool wanted);
     // The picture is back with the new settings
+    void showWork(const QString& title, const QString& detail);
     void workDone();
     // See NotchLayer
     void freezePicture() { m_Layer.freezePicture(); }
@@ -70,7 +73,7 @@ public:
     void pretendNotch(double width, double height);
 
     // For the demo and tests: where a button is in the window
-    QPointF positionOf(NotchMenu::Action action) const;
+    QPointF positionOf(NotchMenu::Action action, int slot = 0) const;
 
 private:
     bool handleKey(const SDL_KeyboardEvent& event);

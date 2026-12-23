@@ -6,6 +6,7 @@
 #include "streaming/input/trackpadgestures.h"
 #include "streaming/menu/miniwindow.h"
 #include "streaming/menu/notchcontroller.h"
+#include "streaming/relay/macsound.h"
 #include "streaming/relay/macbridge.h"
 #include "streaming/displaymode.h"
 #include "streaming/video/cliprecorder.h"
@@ -686,7 +687,8 @@ bool Session::initialize(QQuickWindow* qtWindow)
             // Check if this display has a notch (safeArea != desktopMode)
             if (desktopMode.h != safeArea.h || desktopMode.w != safeArea.w) {
                 // Check if we're trying to stream at the full native resolution (including notch)
-                if (m_Picture.width == desktopMode.w && m_Picture.height == desktopMode.h) {
+                // or if the picture follows the screens, as it may come to this one later
+                if (m_Picture.matchDisplay || (m_Picture.width == desktopMode.w && m_Picture.height == desktopMode.h)) {
                     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                                 "Overriding default fullscreen mode for native fullscreen resolution");
                     shouldUseFullScreenSpaces = false;
@@ -1633,6 +1635,78 @@ void Session::updateOptimalWindowDisplayMode()
     SDL_SetWindowDisplayMode(m_Window, &bestMode);
 }
 
+void Session::measureScreen()
+{
+    SDL_DisplayMode nativeMode;
+    SDL_Rect safeArea;
+    if (StreamUtils::getNativeDesktopMode(qMax(0, SDL_GetWindowDisplayIndex(m_Window)), &nativeMode, &safeArea) &&
+            nativeMode.w <= 8192 && nativeMode.h <= 8192) {
+        m_ExactSize = QSize(nativeMode.w, nativeMode.h);
+    }
+}
+
+void Session::fitScreen()
+{
+    measureScreen();
+    // The picture will soon have the size of this screen: see followScreen()
+    const QSize size = m_Picture.matchDisplay && !m_ExactSize.isEmpty() ? m_ExactSize : QSize(m_ActiveVideoWidth, m_ActiveVideoHeight);
+    m_PixelPerfect.reset();
+    m_PixelPerfect = std::make_unique<PixelPerfectDisplay>(m_Window, size.width(), size.height());
+    m_ScreenFollower.fitted(m_ExactSize);
+}
+
+bool Session::followScreen(NotchController* menu)
+{
+    const Uint32 now = SDL_GetTicks();
+    if (m_LastScreenLook != 0 && !SDL_TICKS_PASSED(now, m_LastScreenLook + 250)) {
+        return true;
+    }
+    m_LastScreenLook = now;
+    measureScreen();
+    // H.264 stops at 4096 pixels
+    if (!m_Picture.matchDisplay || m_ExactSize == s_RefusedScreen || !(SDL_GetWindowFlags(m_Window) & m_FullScreenFlag) ||
+            ((m_ActiveVideoFormat & VIDEO_FORMAT_MASK_H264) && qMax(m_ExactSize.width(), m_ExactSize.height()) > 4096)) {
+        return true;
+    }
+
+    switch (m_ScreenFollower.look(m_ExactSize, QSize(m_ActiveVideoWidth, m_ActiveVideoHeight), now)) {
+    case ScreenFollower::Step::None:
+        return true;
+    case ScreenFollower::Step::Refit:
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Moved to a screen of %dx%d", m_ExactSize.width(), m_ExactSize.height());
+        toggleFullscreen();
+        toggleFullscreen();
+        return true;
+    case ScreenFollower::Step::NewPicture:
+        break;
+    }
+
+    NotchMenu::Tuning tuning = currentTuning();
+    tuning.size = 0;
+    if (m_Picture.autoBitrate) {
+        tuning.bitrate = advisedBitrate(tuning);
+    }
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "The picture follows this screen: %dx%d", m_ExactSize.width(), m_ExactSize.height());
+    menu->showWork(phrase("Fitting this screen…"), QString::fromUtf8("%1 × %2").arg(m_ExactSize.width()).arg(m_ExactSize.height()));
+    return beginRestart(tuning, menu);
+}
+
+// Blackglass comes back on the screen where the picture was, also to reconnect
+void Session::bringMainWindowHere()
+{
+    SDL_Rect bounds;
+    if (m_QtWindow == nullptr || m_Window == nullptr || m_QtWindow->visibility() == QWindow::FullScreen ||
+            SDL_GetDisplayBounds(SDL_GetWindowDisplayIndex(m_Window), &bounds) != 0) {
+        return;
+    }
+    QScreen* screen = QGuiApplication::screenAt(QPoint(bounds.x + bounds.w / 2, bounds.y + bounds.h / 2));
+    if (screen != nullptr && screen != m_QtWindow->screen()) {
+        const QRect room = screen->availableGeometry();
+        m_QtWindow->setScreen(screen);
+        m_QtWindow->setPosition(room.center() - QPoint(m_QtWindow->width() / 2, m_QtWindow->height() / 2));
+    }
+}
+
 void Session::toggleFullscreen()
 {
     bool fullScreen = !(SDL_GetWindowFlags(m_Window) & m_FullScreenFlag);
@@ -1659,7 +1733,13 @@ void Session::toggleFullscreen()
 #endif
 
     // Actually enter/leave fullscreen
+    if (fullScreen) {
+        fitScreen();
+    }
     SDL_SetWindowFullscreen(m_Window, fullScreen ? m_FullScreenFlag : 0);
+    if (!fullScreen) {
+        m_PixelPerfect.reset(); // the Mac gets its own size back
+    }
 
 #ifdef Q_OS_DARWIN
     // SDL on macOS has a bug that causes the window size to be reset to crazy
@@ -1748,6 +1828,8 @@ public:
         status.autoBitrate = m_Session->m_Picture.autoBitrate;
         status.sound = !m_Session->m_SoundOff;
         status.reverseScroll = m_Session->m_InputHandler->reversesScroll();
+        status.inputs = MacSound::list(MacSound::Way::Input);
+        status.outputs = MacSound::list(MacSound::Way::Output);
         if (m_Bridge != nullptr) {
             status.relay = m_Bridge->isConnected();
             status.mic = m_Bridge->usesMic();
@@ -1842,6 +1924,11 @@ public:
         // Session::exec() takes it from there
         m_Session->m_RequestedTuning = tuning;
         m_Session->m_TuningRequested = true;
+    }
+
+    void soundChosen(bool input, const QString& device) override
+    {
+        MacSound::choose(input ? MacSound::Way::Input : MacSound::Way::Output, device);
     }
 
     int advisedBitrate(const NotchMenu::Tuning& tuning) override { return m_Session->advisedBitrate(tuning); }
@@ -2320,6 +2407,9 @@ void Session::forgetTuning()
     }
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "The new picture never came: back to the previous settings");
     m_PictureOnTrial = false;
+    if (m_Picture.matchDisplay && m_UnexpectedTermination) {
+        s_RefusedScreen = QSize(m_Picture.width, m_Picture.height);
+    }
 
     // Unless the user is leaving, the reconnection brings the picture back as it was
     m_ConnectionLost = m_UnexpectedTermination;
@@ -2588,10 +2678,10 @@ void Session::exec()
     }
 #endif
 
-    // One picture dot = one pixel, for the duration of the connection
-    std::unique_ptr<PixelPerfectDisplay> pixelPerfect;
+    measureScreen();
+    m_StartedExact = m_Picture.matchDisplay || m_ExactSize == QSize(m_ActiveVideoWidth, m_ActiveVideoHeight);
     if (m_IsFullScreen) {
-        pixelPerfect = std::make_unique<PixelPerfectDisplay>(m_Window, m_ActiveVideoWidth, m_ActiveVideoHeight);
+        fitScreen();
     }
 
     // Update the window display mode based on our current monitor
@@ -2668,13 +2758,6 @@ void Session::exec()
                                                                  m_Preferences->lockOnLeave});
     }
 
-    SDL_DisplayMode nativeMode;
-    SDL_Rect safeArea;
-    if (StreamUtils::getNativeDesktopMode(0, &nativeMode, &safeArea)) {
-        m_ExactSize = QSize(nativeMode.w, nativeMode.h);
-    }
-    m_StartedExact = m_ExactSize == QSize(m_ActiveVideoWidth, m_ActiveVideoHeight);
-
 #ifdef Q_OS_DARWIN
     MacFunctionKeys functionKeys;
 #endif
@@ -2688,7 +2771,6 @@ void Session::exec()
     const auto leaveMini = [&] {
         mini.leave();
         if (miniFromFullScreen) {
-            pixelPerfect = std::make_unique<PixelPerfectDisplay>(m_Window, m_ActiveVideoWidth, m_ActiveVideoHeight);
             toggleFullscreen();
         }
         m_InputHandler->setCaptureActive(true);
@@ -2764,7 +2846,6 @@ void Session::exec()
                 miniFromFullScreen = SDL_GetWindowFlags(m_Window) & m_FullScreenFlag;
                 if (miniFromFullScreen) {
                     toggleFullscreen();
-                    pixelPerfect.reset(); // the Mac gets its own size back
                 }
                 mini.enter(double(m_ActiveVideoWidth) / m_ActiveVideoHeight);
                 menu->setMini(true);
@@ -2776,6 +2857,9 @@ void Session::exec()
                     goto DispatchDeferredCleanup;
                 }
             }
+            if (!m_Restarting && !m_AwaitingFrame && !mini.isActive() && !followScreen(menu.get())) {
+                goto DispatchDeferredCleanup;
+            }
             if (m_Restarting && SDL_TICKS_PASSED(SDL_GetTicks(), m_RestartStart + RESTART_TIMEOUT_MS)) {
                 m_UnexpectedTermination = true;
                 goto DispatchDeferredCleanup;
@@ -2784,6 +2868,9 @@ void Session::exec()
                 // The new settings work: keep them
                 m_AwaitingFrame = false;
                 m_PictureOnTrial = false;
+                if (s_RefusedScreen == QSize(m_ActiveVideoWidth, m_ActiveVideoHeight)) {
+                    s_RefusedScreen = QSize();
+                }
                 m_Preferences->setPicture(m_Picture, m_Away);
                 m_Preferences->save();
                 menu->releasePicture();
@@ -2801,7 +2888,7 @@ void Session::exec()
         // NB: This behavior was introduced in SDL 2.0.16, but had a few critical
         // issues that could cause indefinite timeouts, delayed joystick detection,
         // and other problems.
-        if (!SDL_WaitEventTimeout(&event, menu ? menu->waitTimeout(m_Restarting || m_AwaitingFrame ? 30 : 1000) : 1000)) {
+        if (!SDL_WaitEventTimeout(&event, menu ? menu->waitTimeout(m_Restarting || m_AwaitingFrame ? 30 : m_ScreenFollower.isWaiting() ? 100 : 1000) : 1000)) {
             presence.runCallbacks();
             continue;
         }
@@ -3200,7 +3287,8 @@ DispatchDeferredCleanup:
         bridge->sayGoodbye();
     }
     bridge.reset();
-    pixelPerfect.reset();
+    m_PixelPerfect.reset();
+    bringMainWindowHere();
 
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();

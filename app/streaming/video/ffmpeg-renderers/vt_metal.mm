@@ -27,6 +27,7 @@ extern "C" {
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -726,6 +727,7 @@ public:
         }
 
         // Start the display link if necessary
+        watchDisplayLink();
         startDisplayLink();
 
         if (hasDisplayLink()) {
@@ -751,6 +753,9 @@ public:
             // Render to the next drawable right now when CAMetalDisplayLink is not in use
             id<CAMetalDrawable> drawable = [m_MetalLayer nextDrawable];
             if (drawable == nullptr) {
+                SDL_LockMutex(m_FrameLock);
+                m_ReplacedFrames++;
+                SDL_UnlockMutex(m_FrameLock);
                 return;
             }
 
@@ -952,7 +957,7 @@ public:
     void startDisplayLink()
     {
         if (@available(macOS 14, *)) {
-            if (m_MetalDisplayLink != nullptr || !m_MetalLayer.displaySyncEnabled || !isAppleSilicon()) {
+            if (m_MetalDisplayLink != nullptr || m_LinkGivenUp || !m_MetalLayer.displaySyncEnabled || !isAppleSilicon()) {
                 return;
             }
 
@@ -967,6 +972,7 @@ public:
             m_DisplayLinkStopping = false;
             m_LinkStats = {};
             m_LinkStats.startUs = LiGetMicroseconds();
+            m_LastLinkUs = m_LinkStats.startUs;
             m_DisplayLinkThread = std::thread([this] { runDisplayLink(); });
         }
     }
@@ -990,6 +996,67 @@ public:
                 [m_MetalDisplayLink invalidate];
             }
         }
+    }
+
+    // macOS sometimes stops calling the display link, and the picture would stay frozen. A second link on the
+    // same layer goes silent too: wake this one with a small change of the window's layers. If that does not
+    // help, draw without it, as on Intel Macs. A window out of sight is silent for a good reason.
+    void watchDisplayLink()
+    {
+        if (!hasDisplayLink()) {
+            return;
+        }
+        const uint64_t lastUs = m_LastLinkUs; // read first: the link may answer in the meantime
+        const uint64_t now = LiGetMicroseconds();
+        if (now - lastUs < LINK_SILENCE_US) {
+            if (m_LinkWaker->tries != 0 && now - m_LastWakeUs > LINK_STEADY_US) {
+                m_LinkWaker->tries = 0;
+            }
+            return;
+        }
+        if (m_LinkWaker->pending || now - m_LastWakeUs < LINK_SILENCE_US) {
+            return;
+        }
+        if (m_LinkWaker->tries >= MAX_LINK_WAKES) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Display link still silent: drawing without it");
+            stopDisplayLink();
+            m_LinkGivenUp = true;
+            return;
+        }
+        if (m_LoggedSilence != lastUs) {
+            // Once per silence: a hidden window stays silent for long
+            m_LoggedSilence = lastUs;
+            m_LinkWaker->hiddenLogged = false;
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Display link silent for %.0f ms: waking it", (now - lastUs) / 1000.0);
+        }
+        m_LastWakeUs = now;
+        m_LinkWaker->pending = true;
+
+        // The block may outlive this renderer: it only holds what it uses
+        std::shared_ptr<LinkWaker> waker = m_LinkWaker;
+        NSView* view = (NSView*)m_MetalView;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CALayer* parent = view.window.contentView.layer;
+            if (parent != nil && (view.window.occlusionState & NSWindowOcclusionStateVisible)) {
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                CALayer* speck = [CALayer layer];
+                speck.frame = CGRectMake(0, 0, 1, 1);
+                speck.opacity = 0.01f;
+                speck.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+                [parent addSublayer:speck];
+                [CATransaction commit];
+                [CATransaction flush];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                    [speck removeFromSuperlayer];
+                });
+                waker->tries++;
+            }
+            else if (!waker->hiddenLogged.exchange(true)) {
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Display link: the window is out of sight");
+            }
+            waker->pending = false;
+        });
     }
 
     void stopDisplayLink()
@@ -1117,6 +1184,7 @@ public:
             m_LinkStats.longestGapUs = std::max(m_LinkStats.longestGapUs, now - m_LinkStats.lastUs);
         }
         m_LinkStats.lastUs = now;
+        m_LastLinkUs = now;
         if (drawable == nil) {
             m_LinkStats.noDrawable++;
             return;
@@ -1193,6 +1261,20 @@ private:
     CAFrameRateRange m_FrameRateRange;
     std::thread m_DisplayLinkThread;
     std::atomic<bool> m_DisplayLinkStopping;
+    std::atomic<uint64_t> m_LastLinkUs {0};
+    static const uint64_t LINK_SILENCE_US = 250000;
+    static const uint64_t LINK_STEADY_US = 5000000;
+    static const int MAX_LINK_WAKES = 3;
+    struct LinkWaker {
+        std::atomic<bool> pending {false};
+        std::atomic<int> tries {0};
+        std::atomic<bool> hiddenLogged {false};
+    };
+    std::shared_ptr<LinkWaker> m_LinkWaker = std::make_shared<LinkWaker>();
+    // Only touched by the thread that brings the frames
+    uint64_t m_LastWakeUs = 0;
+    uint64_t m_LoggedSilence = 0;
+    bool m_LinkGivenUp = false;
     std::mutex m_DrawLock;
     uint32_t m_LayerGeneration = 0;
 

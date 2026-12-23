@@ -77,7 +77,7 @@ double NotchMenu::musicRoom() const
 
 QRectF NotchMenu::place(const Item& item) const
 {
-    return item.row > 2 && pageOf(item.row) == Page::Menu ? item.rect.translated(0, musicRoom()) : item.rect;
+    return item.row > 2 && pageOf(item.row) == Page::Menu ? item.rect.translated(0, musicRoom()) : item.rect.translated(0, -scrollOf(item));
 }
 
 QVector<QRectF> NotchMenu::barsAt(double left, double middle, double height) const

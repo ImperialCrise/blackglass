@@ -3,6 +3,8 @@
 #include "renderer.h"
 #include "SDL_compat.h"
 
+#include <QString>
+
 class SdlAudioRenderer : public IAudioRenderer
 {
 public:
@@ -18,9 +20,12 @@ public:
 
     virtual AudioFormat getAudioBufferFormat();
 
+    virtual bool isOutdated();
+
 private:
     SDL_AudioDeviceID m_AudioDevice;
     void* m_AudioBuffer;
+    QString m_Output; // empty: the one of the system
     Uint32 m_FrameSize;
     Uint32 m_FrameDurationMs;
 };

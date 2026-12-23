@@ -53,6 +53,12 @@ struct Host : NotchHost {
     QVector<NotchMenu::Tuning> applied;
     void applyTuning(const NotchMenu::Tuning& tuning) override { applied.append(tuning); }
     int advisedBitrate(const NotchMenu::Tuning& tuning) override { return tuning.fps == 30 ? 40 : tuning.fps == 60 ? 60 : 85; }
+    QStringList chosen;
+    void soundChosen(bool input, const QString& device) override
+    {
+        chosen.append((input ? "in " : "out ") + device);
+        (input ? status.inputs : status.outputs).chosen = device;
+    }
     int picture = 0, settled = 0;
     void pictureMoved(int points, bool done) override { picture = points; settled += done; }
 };
@@ -106,9 +112,9 @@ struct Bench {
         e.type = SDL_MOUSEWHEEL; e.wheel.timestamp = s_Now; e.wheel.preciseY = y;
         return controller.handleEvent(e);
     }
-    void clickOn(NotchMenu::Action action)
+    void clickOn(NotchMenu::Action action, int slot = 0)
     {
-        QPointF p = controller.positionOf(action);
+        QPointF p = controller.positionOf(action, slot);
         move(p.x(), p.y()); button(true); button(false);
     }
 };
@@ -126,6 +132,39 @@ int main(int argc, char** argv)
       CHECK(!b.move(640, 0)); b.wait(80); CHECK(!b.controller.menu().isPeeking());
       b.wait(150); CHECK(b.controller.menu().isPeeking());
       b.wait(400); CHECK(b.isOpen() && b.host.opened == 1); }
+    { reset(); Bench b; // the mic and the output
+      using A = NotchMenu::Action;
+      b.shortcut(); b.wait(900); b.clickOn(A::OpenSound); b.wait(500);
+      CHECK(b.isOpen() && !b.controller.menu().isInPage()); // nothing to choose from
+      b.key(SDL_SCANCODE_ESCAPE, true); b.key(SDL_SCANCODE_ESCAPE, false); b.wait(600);
+      SoundDevice mac {"m", "Mac", SoundDevice::Kind::BuiltIn}, pods {"p", "Pods", SoundDevice::Kind::Bluetooth};
+      b.host.status.inputs = {{mac, pods}, "", "Pods"};
+      for (int i = 0; i < 9; i++) b.host.status.outputs.devices.append({QString::number(i), "Speaker", SoundDevice::Kind::Other});
+      b.host.status.outputs.chosen = "8";
+      b.shortcut(); b.wait(900); b.clickOn(A::OpenSound); b.wait(900);
+      CHECK(b.controller.menu().isInSound());
+      b.clickOn(A::PickInput, 1); b.wait(300); CHECK(b.host.chosen == QStringList {"in m"} && b.isOpen());
+      b.clickOn(A::PickInput, 0); b.wait(300); CHECK(b.host.chosen.last() == "in ");
+      CHECK(b.host.actions.isEmpty());
+      // The chosen one is in sight although it was the ninth
+      b.clickOn(A::PickOutput, 7); b.wait(300); CHECK(b.host.chosen.last() == "out 8" && b.host.chosen.size() == 3);
+      b.clickOn(A::PickOutput, 0); CHECK(b.host.chosen.size() == 3); // out of sight: no click
+      b.wheel(1); b.wheel(1); b.wheel(1); b.wait(600);
+      b.clickOn(A::PickOutput, 0); b.wait(300); CHECK(b.host.chosen.last() == "out ");
+      CHECK(b.isOpen() && b.host.picture == 0); // the wheel did not move the picture
+      b.host.status.relay = false; b.controller.refresh(); b.clickOn(A::ToggleMic); CHECK(b.host.actions.isEmpty());
+      b.host.status.relay = true; b.controller.refresh(); b.wait(200); b.clickOn(A::ToggleMic); b.clickOn(A::ToggleSound);
+      CHECK(b.host.actions == (QVector<A> {A::ToggleMic, A::ToggleSound}));
+      // Unplugged while the page is open
+      b.host.status.inputs.devices.removeLast(); b.controller.refresh(); b.wait(300);
+      b.clickOn(A::PickInput, 1); CHECK(b.host.chosen.last() == "in m");
+      // With the keyboard: down the list, across, and back
+      auto tap = [&](int code) { b.key(SDL_Scancode(code), true); b.key(SDL_Scancode(code), false); b.wait(60); };
+      b.move(640, 60); b.wait(100);
+      tap(SDL_SCANCODE_DOWN); for (int i = 0; i < 8; i++) tap(SDL_SCANCODE_DOWN);
+      tap(SDL_SCANCODE_RETURN); CHECK(b.host.chosen.last() == "out 6");
+      tap(SDL_SCANCODE_LEFT); tap(SDL_SCANCODE_RETURN); CHECK(b.host.chosen.last() == "in m");
+      tap(SDL_SCANCODE_ESCAPE); b.wait(500); CHECK(b.isOpen() && !b.controller.menu().isInPage()); }
     { reset(); Bench b; // the battery is only read while the menu is open, and now and then
       s_PowerReads = 0; b.wait(5000); CHECK(s_PowerReads == 0);
       b.move(640, 0); b.wait(600); CHECK(b.isOpen() && s_PowerReads == 1); b.wait(6000); CHECK(s_PowerReads >= 3 && s_PowerReads <= 4);

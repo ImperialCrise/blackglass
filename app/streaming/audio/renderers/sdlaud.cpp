@@ -1,4 +1,5 @@
 #include "sdl.h"
+#include "streaming/relay/macsound.h"
 
 #include <Limelight.h>
 
@@ -37,7 +38,18 @@ bool SdlAudioRenderer::prepareForPlayback(const OPUS_MULTISTREAM_CONFIGURATION* 
                   opusConfig->channelCount *
                   getAudioBufferSampleSize();
 
-    m_AudioDevice = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    m_Output = MacSound::wanted(MacSound::Way::Output).name;
+    if (!m_Output.isEmpty()) {
+        SDL_GetNumAudioDevices(0); // SDL only knows a name after this
+        m_AudioDevice = SDL_OpenAudioDevice(qPrintable(m_Output), 0, &want, &have, 0);
+        if (m_AudioDevice == 0) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Chosen audio output refused: %s", SDL_GetError());
+            m_Output.clear();
+        }
+    }
+    if (m_AudioDevice == 0) {
+        m_AudioDevice = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    }
     if (m_AudioDevice == 0) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "Failed to open audio device: %s",
@@ -86,6 +98,11 @@ SdlAudioRenderer::~SdlAudioRenderer()
 
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     SDL_assert(!SDL_WasInit(SDL_INIT_AUDIO));
+}
+
+bool SdlAudioRenderer::isOutdated()
+{
+    return MacSound::takeOutputChange() && MacSound::wanted(MacSound::Way::Output).name != m_Output;
 }
 
 void* SdlAudioRenderer::getAudioBuffer(int*)

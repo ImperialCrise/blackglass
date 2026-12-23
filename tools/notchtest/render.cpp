@@ -197,6 +197,22 @@ int main(int argc, char** argv)
     run(90); menu.open(); run(90);
     menu.pointerMoved(menu.centerOf(NotchMenu::Action::OpenSettings));
     run(30); onDesktop(menu, 162).save(dir + "notch-k-link.png");
+    {
+        using Kind = SoundDevice::Kind;
+        NotchMenu::Status sounds = status;
+        sounds.inputs = {{{"1", "MacBook Air Microphone", Kind::BuiltIn}, {"2", "AirPods Pro", Kind::Bluetooth}, {"3", "Yeti Stereo Microphone", Kind::Other}}, "", "MacBook Air Microphone"};
+        sounds.outputs = {{{"4", "MacBook Air Speakers", Kind::BuiltIn}, {"5", "AirPods Pro", Kind::Bluetooth}, {"6", "DELL U2723QE", Kind::Screen}, {"7", "External Headphones with a very long name indeed", Kind::Headphones},
+                           {"8", "Microsoft Teams Audio", Kind::Other}, {"9", "Speakers of the living room", Kind::Other, false}}, "5", "MacBook Air Speakers"};
+        menu.setStatus(sounds);
+        menu.pointerMoved(menu.centerOf(NotchMenu::Action::OpenSound)); run(30); onDesktop(menu, 162).save(dir + "notch-sound-button.png");
+        menu.openSound(); run(90); menu.pointerMoved(menu.centerOf(NotchMenu::Action::PickInput, 2)); run(30); onDesktop(menu, 162).save(dir + "notch-sound-page.png");
+        sounds.inputs.chosen = "2"; sounds.outputs.chosen = "9"; sounds.relay = false;
+        menu.setStatus(sounds); run(5); onDesktop(menu, 162).save(dir + "notch-sound-moving.png");
+        menu.wheel(QPointF(NotchMenu::CANVAS_WIDTH - 100, 200), -5); run(90); onDesktop(menu, 162).save(dir + "notch-sound-scrolled.png");
+        menu.pointerMoved(QPointF(5, 5)); run(60);
+        std::printf("sound at rest: %s\n", menu.isAnimating() ? "still moving" : "still");
+        menu.setStatus(status); menu.closePage(); run(90);
+    }
     menu.openSettings(); run(9); onDesktop(menu, 162).save(dir + "notch-l-turning.png");
     run(90); onDesktop(menu, 162).save(dir + "notch-m-settings.png");
     std::printf("settings at rest: %s\n", menu.isAnimating() ? "still moving" : "still");

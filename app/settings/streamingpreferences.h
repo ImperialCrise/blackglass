@@ -146,6 +146,7 @@ public:
     Q_PROPERTY(bool trackpadGestures MEMBER trackpadGestures NOTIFY trackpadGesturesChanged)
     Q_PROPERTY(bool lighterAway MEMBER lighterAway NOTIFY lighterAwayChanged)
     Q_PROPERTY(bool touchId MEMBER touchId NOTIFY touchIdChanged)
+    Q_PROPERTY(bool checkUpdates MEMBER checkUpdates NOTIFY checkUpdatesChanged)
     Q_PROPERTY(bool menuBarIcon MEMBER menuBarIcon NOTIFY menuBarIconChanged)
     Q_PROPERTY(bool macShortcuts MEMBER macShortcuts NOTIFY macShortcutsChanged)
     Q_PROPERTY(RemoteWake remoteWake MEMBER remoteWake NOTIFY remoteWakeChanged)
@@ -217,6 +218,7 @@ public:
     bool trackpadGestures; // Three fingers and pinch go to Windows
     bool lighterAway; // Lighter picture away from home
     bool touchId; // Asks who is there before opening a PC
+    bool checkUpdates; // asks GitHub for a newer Blackglass
     bool menuBarIcon; // Blackglass stays in the menu bar of the Mac
     RemoteWake remoteWake;
     QString wakeLink;
@@ -272,6 +274,7 @@ signals:
     void trackpadGesturesChanged();
     void lighterAwayChanged();
     void touchIdChanged();
+    void checkUpdatesChanged();
     void menuBarIconChanged();
     void remoteWakeChanged();
     void wakeLinkChanged();
@@ -300,10 +303,11 @@ signals:
     void languageChanged();
     void rendererSelectionChanged();
 
+public:
+    static QString getSuffixFromLanguage(Language lang);
+
 private:
     explicit StreamingPreferences(QQmlEngine *qmlEngine);
-
-    QString getSuffixFromLanguage(Language lang);
 
     // 0: chosen from what is set for home
     int m_AwayWidth, m_AwayHeight, m_AwayFps, m_AwayBitrateKbps;

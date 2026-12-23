@@ -64,7 +64,7 @@ which one is holding it back, with a button that fixes it. If AirDrop makes the 
 
 ### It feels like one computer
 
-- **Pixel-perfect picture.** The PC takes the exact resolution of your Mac, including the strips beside the notch.
+- **Pixel-perfect picture.** The PC takes the exact resolution of your Mac, including the strips beside the notch. Plug a monitor into the Mac and go full screen there: the picture takes its size.
 - **Mac shortcuts.** Cmd + C, V, A or Z do what you expect in Windows, and Cmd + Q or Cmd + F4 closes the app. In Game mode, the other keys stay untouched.
 - **Zero-lag pointer.** In Desktop mode the Mac draws the cursor itself, with the shape Windows wants. \*
 - **Shared clipboard.** Copy on one side, paste on the other: text and pictures. \*
@@ -110,6 +110,7 @@ Allowing a new Mac takes four digits:
 ## Security
 
 - Only a Mac you approved with a four-digit code can connect. Keyboard, mouse and sound are encrypted.
+- Updates are signed with a key that is not on GitHub: Blackglass refuses any other file, and installs nothing without your click.
 - On your home network, Sunshine sends the picture unencrypted by default, to save time. To encrypt it too, set
   `lan_encryption_mode = 2` in Sunshine's configuration. Away from home, your VPN encrypts everything.
 - The companion accepts the same approved Macs, over TLS, and refuses connections from the Internet.

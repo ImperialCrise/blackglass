@@ -9,6 +9,7 @@ import MacDesk 1.0
 import StreamingPreferences 1.0
 import SystemProperties 1.0
 import SdlGamepadKeyNavigation 1.0
+import Updater 1.0
 
 ApplicationWindow {
     property bool pollingActive: false
@@ -206,6 +207,8 @@ ApplicationWindow {
     // This configures the maximum width of the singleton attached QML ToolTip. If left unconstrained,
     // it will never insert a line break and just extend on forever.
     ToolTip.toolTip.contentWidth: Math.min(tooltipTextLayoutHelper.width, 400)
+
+    function showUpdate() { updateCard.open() }
 
     function goBack() {
         if (stackView.busy) {
@@ -406,6 +409,11 @@ ApplicationWindow {
             anchors.rightMargin: 16
             spacing: 8
 
+            UpdatePill {
+                visible: Updater.available && stackView.currentItem instanceof PcView
+                onClicked: updateCard.open()
+            }
+
             PillButton {
                 id: addPcButton
                 visible: stackView.currentItem instanceof PcView
@@ -439,6 +447,22 @@ ApplicationWindow {
                     onActivated: settingsButton.activate()
                 }
             }
+        }
+    }
+
+    UpdateCard {
+        id: updateCard
+        streaming: window.streaming
+    }
+
+    // Soon after opening, then once a day for an app that stays in the menu bar
+    Timer {
+        interval: 6000
+        running: isGuiLaunch && StreamingPreferences.checkUpdates && !window.streaming
+        onTriggered: {
+            Updater.check(false)
+            interval = 24 * 3600 * 1000
+            restart()
         }
     }
 
