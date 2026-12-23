@@ -6,6 +6,7 @@
 #include "streaming/input/trackpadgestures.h"
 #include "streaming/menu/miniwindow.h"
 #include "streaming/menu/notchcontroller.h"
+#include "streaming/relay/maccamera.h"
 #include "streaming/relay/macsound.h"
 #include "streaming/relay/macbridge.h"
 #include "streaming/displaymode.h"
@@ -1029,6 +1030,9 @@ bool Session::initialize(QQuickWindow* qtWindow)
         if (!ret) {
             emit displayLaunchError(tr("Unable to initialize video decoder. Please check your streaming settings and try again."));
         }
+        else {
+            findOtherFormat(testWindow);
+        }
     }
 
     SDL_DestroyWindow(testWindow);
@@ -1041,6 +1045,32 @@ bool Session::initialize(QQuickWindow* qtWindow)
     }
 
     return true;
+}
+
+// Known before the picture opens: turning sharp text on or off then only restarts the connection, like the bitrate
+void Session::findOtherFormat(SDL_Window* testWindow)
+{
+    static const struct { int plain, sharp, plainMode, sharpMode; } PAIRS[] = {
+        {VIDEO_FORMAT_H264, VIDEO_FORMAT_H264_HIGH8_444, SCM_H264, SCM_H264_HIGH8_444},
+        {VIDEO_FORMAT_H265, VIDEO_FORMAT_H265_REXT8_444, SCM_HEVC, SCM_HEVC_REXT8_444},
+        {VIDEO_FORMAT_H265_MAIN10, VIDEO_FORMAT_H265_REXT10_444, SCM_HEVC_MAIN10, SCM_HEVC_REXT10_444},
+        {VIDEO_FORMAT_AV1_MAIN8, VIDEO_FORMAT_AV1_HIGH8_444, SCM_AV1_MAIN8, SCM_AV1_HIGH8_444},
+        {VIDEO_FORMAT_AV1_MAIN10, VIDEO_FORMAT_AV1_HIGH10_444, SCM_AV1_MAIN10, SCM_AV1_HIGH10_444},
+    };
+    m_OtherFormat = 0;
+    for (const auto& pair : PAIRS) {
+        const bool sharp = m_StreamConfig.supportedVideoFormats == pair.sharp;
+        if (!sharp && m_StreamConfig.supportedVideoFormats != pair.plain) {
+            continue;
+        }
+        const int other = sharp ? pair.plain : pair.sharp;
+        if ((m_Computer->serverCodecModeSupport & (sharp ? pair.plainMode : pair.sharpMode)) &&
+                getDecoderAvailability(testWindow, m_Preferences->videoDecoderSelection, other,
+                                       m_StreamConfig.width, m_StreamConfig.height, m_StreamConfig.fps) == DecoderAvailability::Hardware) {
+            m_OtherFormat = other;
+        }
+    }
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Sharp text can change live: %s", m_OtherFormat != 0 ? "yes" : "no");
 }
 
 void Session::emitLaunchWarning(QString text)
@@ -1830,6 +1860,7 @@ public:
         status.reverseScroll = m_Session->m_InputHandler->reversesScroll();
         status.inputs = MacSound::list(MacSound::Way::Input);
         status.outputs = MacSound::list(MacSound::Way::Output);
+        status.cameras = MacCamera::list();
         if (m_Bridge != nullptr) {
             status.relay = m_Bridge->isConnected();
             status.mic = m_Bridge->usesMic();
@@ -1926,9 +1957,13 @@ public:
         m_Session->m_TuningRequested = true;
     }
 
-    void soundChosen(bool input, const QString& device) override
+    void deviceChosen(NotchMenu::Action list, const QString& device) override
     {
-        MacSound::choose(input ? MacSound::Way::Input : MacSound::Way::Output, device);
+        if (list == NotchMenu::Action::PickCamera) {
+            MacCamera::choose(device);
+            return;
+        }
+        MacSound::choose(list == NotchMenu::Action::PickInput ? MacSound::Way::Input : MacSound::Way::Output, device);
     }
 
     int advisedBitrate(const NotchMenu::Tuning& tuning) override { return m_Session->advisedBitrate(tuning); }
@@ -2267,8 +2302,9 @@ bool Session::beginRestart(const NotchMenu::Tuning& tuning, NotchController* men
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "New picture settings: %dx%d, %d fps, %d kbps, sharp text %d",
                 m_StreamConfig.width, m_StreamConfig.height, m_StreamConfig.fps, m_StreamConfig.bitrate, tuning.sharpText);
 
-    // Another codec has to be probed, and matching the pixels of the screen is decided as the window opens
-    if (tuning.sharpText != now.sharpText || (tuning.size == 0 && now.size != 0 && !m_StartedExact)) {
+    // Another codec may have to be probed, and matching the pixels of the screen is decided as the window opens
+    const bool otherFormat = tuning.sharpText != now.sharpText;
+    if ((otherFormat && m_OtherFormat == 0) || (tuning.size == 0 && now.size != 0 && !m_StartedExact)) {
         m_PictureOnTrial = false;
         m_Preferences->setPicture(m_Picture, m_Away);
         m_Preferences->save();
@@ -2276,6 +2312,9 @@ bool Session::beginRestart(const NotchMenu::Tuning& tuning, NotchController* men
         m_ConnectionLost = true;
         m_UnexpectedTermination = true; // keeps the applications open on the PC
         return false;
+    }
+    if (otherFormat) {
+        std::swap(m_StreamConfig.supportedVideoFormats, m_OtherFormat);
     }
 
     // The keys must never be used twice

@@ -23,8 +23,8 @@ public:
     virtual void menuAction(NotchMenu::Action action) = 0;
     // Restarts the picture with these settings; NotchController::workDone() when it is back
     virtual void applyTuning(const NotchMenu::Tuning& tuning) = 0;
-    // Among those of the status; empty: the one of macOS
-    virtual void soundChosen(bool input, const QString& device) = 0;
+    // PickInput, PickOutput or PickCamera, among those of the status; empty: the one of macOS
+    virtual void deviceChosen(NotchMenu::Action list, const QString& device) = 0;
     virtual int advisedBitrate(const NotchMenu::Tuning& tuning) = 0; // in Mbps
     // The page about the PC is on screen: its figures are worth measuring
     virtual void healthWatched(bool watched) = 0;

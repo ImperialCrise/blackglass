@@ -1,8 +1,8 @@
 {
-  "en": ["Choose your mic and your speakers from the notch", "The picture fits the monitor plugged into your Mac", "New versions install with one click"],
-  "fr": ["Choisis ton micro et ta sortie son depuis l'encoche", "L'image s'adapte à l'écran branché sur ton Mac", "Les nouvelles versions s'installent en un clic"],
-  "de": ["Mikrofon und Lautsprecher in der Notch auswählen", "Das Bild passt sich dem Monitor an deinem Mac an", "Neue Versionen mit einem Klick installieren"],
-  "es": ["Elige el micrófono y los altavoces desde la muesca", "La imagen se adapta al monitor conectado a tu Mac", "Las nuevas versiones se instalan con un clic"],
-  "it": ["Scegli microfono e altoparlanti dal notch", "L'immagine si adatta al monitor collegato al Mac", "Le nuove versioni si installano con un clic"],
-  "pt": ["Escolha o microfone e os alto-falantes pelo notch", "A imagem se ajusta ao monitor ligado ao seu Mac", "Novas versões são instaladas com um clique"]
+  "en": ["Choose your camera from the notch", "No more crash when the connection comes back", "Sharp text changes without closing the picture"],
+  "fr": ["Choisis ta caméra depuis l'encoche", "Plus de crash quand la connexion revient", "« Texte net » se change sans fermer l'image"],
+  "de": ["Kamera in der Notch auswählen", "Kein Absturz mehr, wenn die Verbindung zurückkommt", "Scharfer Text wechselt, ohne das Bild zu schließen"],
+  "es": ["Elige la cámara desde la muesca", "Ya no se cierra cuando vuelve la conexión", "El texto nítido cambia sin cerrar la imagen"],
+  "it": ["Scegli la camera dal notch", "Niente più crash quando torna la connessione", "Il testo nitido cambia senza chiudere l'immagine"],
+  "pt": ["Escolha a câmera pelo notch", "Sem travamento quando a conexão volta", "O texto nítido muda sem fechar a imagem"]
 }

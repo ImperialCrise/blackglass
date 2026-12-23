@@ -373,7 +373,6 @@
   "AirDrop makes the picture stutter": "AirDrop lässt das Bild ruckeln",
   "Click to turn it off in the settings of the Mac": "Klicken, um es am Mac auszuschalten",
   "Turn it off in the settings of the Mac": "Schalte es in den Mac-Einstellungen aus",
-  "Choose the mic and where the sound goes": "Mikrofon und Tonausgabe wählen",
   "Mic sent to the PC": "Mikrofon für den PC",
   "Same as the Mac": "Wie der Mac",
   "Unplugged": "Nicht verbunden",
@@ -405,5 +404,11 @@
   "GitHub does not answer. Try again later.": "GitHub antwortet nicht. Versuche es später erneut.",
   "The answer could not be verified. Try again later.": "Die Antwort konnte nicht überprüft werden. Versuche es später erneut.",
   "macOS wants your permission first. Allow Blackglass in Privacy & Security, App Management, then try again.": "macOS braucht erst deine Erlaubnis. Erlaube Blackglass unter Datenschutz & Sicherheit, App-Verwaltung, und versuche es erneut.",
-  "Open System Settings": "Einstellungen öffnen"
+  "Open System Settings": "Einstellungen öffnen",
+  "Choose the mic, the camera and where the sound goes": "Mikrofon, Kamera und Tonausgabe wählen",
+  "Camera sent to the PC": "Kamera für den PC",
+  "Choose the camera sent to the PC": "Kamera für den PC wählen",
+  "Sound and camera": "Ton und Kamera",
+  "No camera found": "Keine Kamera gefunden",
+  "Follows the camera preferred by the Mac": "Folgt der bevorzugten Kamera des Mac"
 }

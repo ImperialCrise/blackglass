@@ -3,9 +3,9 @@
 #include <QString>
 #include <QVector>
 
-// A mic or a speaker of the Mac
+// A mic, a speaker or a camera of the Mac
 struct SoundDevice {
-    enum class Kind { BuiltIn, Headphones, Bluetooth, Screen, Other };
+    enum class Kind { BuiltIn, Headphones, Bluetooth, Screen, Phone, Other };
 
     QString id; // stays the same from one day to the next
     QString name;

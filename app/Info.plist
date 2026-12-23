@@ -50,6 +50,8 @@
 	<string>Blackglass sends your microphone to the PC when a Windows app is listening and you turned it on in the menu.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Blackglass sends your camera to the PC when a Windows app is watching and you turned it on in the menu.</string>
+	<key>NSCameraUseContinuityCameraDeviceType</key>
+	<true/>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Blackglass notices your screenshots on the desktop to send them to the PC. You can turn this off in the menu.</string>
 	<key>NSDownloadsFolderUsageDescription</key>

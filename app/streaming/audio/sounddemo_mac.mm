@@ -1,5 +1,6 @@
 #include "sounddemo.h"
 #include "renderers/sdl.h"
+#include "streaming/relay/maccamera.h"
 #include "streaming/relay/macmedia.h"
 #include "streaming/relay/macsound.h"
 
@@ -192,6 +193,32 @@ static void testInput()
     MacSound::choose(MacSound::Way::Input, QString());
 }
 
+// This machine may have no camera: at least the list and the choice
+static void testCameras()
+{
+    std::atomic<int> changes {0};
+    const QString before = MacCamera::chosen();
+    MacCamera::watch([&] { changes++; });
+    within(3000, [] { return !MacCamera::list().devices.isEmpty(); });
+    MacCamera::choose(QString());
+    show("cameras", MacCamera::list());
+    const int known = MacCamera::list().devices.size();
+    changes = 0;
+    MacCamera::choose(TEST_ID);
+    const SoundList missing = MacCamera::list();
+    check(changes > 0 && MacCamera::chosen() == TEST_ID, "a camera choice is noticed");
+    check(missing.devices.size() == known + 1 && !missing.devices.last().present, "a camera that is not there stays in the list");
+    MacCamera::choose(QString());
+    check(MacCamera::list().devices.size() == known, "no longer chosen, it leaves the list");
+    if (known > 0) {
+        const SoundDevice first = MacCamera::list().devices.first();
+        MacCamera::choose(first.id);
+        check(MacCamera::list().chosen == first.id && MacCamera::list().devices.size() == known, "a camera that is there can be chosen");
+    }
+    MacCamera::watch({});
+    MacCamera::choose(before);
+}
+
 int runSoundDemo()
 {
     @autoreleasepool {
@@ -200,6 +227,7 @@ int runSoundDemo()
         MacSound::choose(MacSound::Way::Input, QString());
         testOutput();
         testInput();
+        testCameras();
         MacSound::choose(MacSound::Way::Output, output);
         MacSound::choose(MacSound::Way::Input, input);
     }

@@ -5,16 +5,29 @@
 #include <QLinearGradient>
 #include <QPainter>
 
-// The page that chooses the mic sent to the PC, and where the PC is heard
+// The page that chooses the mic and the camera sent to the PC, and where the PC is heard
 
-static const double CARD_TOP = 88, CARD_WIDTH = 299, CARD_HEIGHT = 246;
+static const double CARD_TOP = 88, CARD_WIDTH = 299, CARD_HEIGHT = 208;
 static const double LIST_TOP = CARD_TOP + 46, LINE = 38;
-static const int SEEN = 5; // the others come with the wheel
+static const double CAMERA_TOP = CARD_TOP + CARD_HEIGHT + 10;
+static const int SEEN = 4, CAMERAS_SEEN = 5; // the others come with the wheel
 static const int MOST = 7;
 
-static double leftOf(bool input) { return input ? LEFT : LEFT + CARD_WIDTH + 10; }
-static QRectF listArea(bool input) { return QRectF(leftOf(input), LIST_TOP, CARD_WIDTH, SEEN * LINE); }
-static double overflow(const SoundList& list) { return std::max(0, int(list.devices.size()) + 1 - SEEN); }
+static double leftOf(int column) { return LEFT + column * (CARD_WIDTH + 10); }
+
+// The list of cameras opens upwards, over the sound output
+static QRectF cameraPanel(const SoundList& list)
+{
+    const double height = std::min<int>(list.devices.size() + 1, CAMERAS_SEEN) * LINE + 16;
+    return QRectF(leftOf(1), CAMERA_TOP - 8 - height, CARD_WIDTH, height);
+}
+
+static QRectF areaOf(int which, bool camera, const SoundList& list)
+{
+    return camera ? cameraPanel(list).adjusted(0, 8, 0, -8) : QRectF(leftOf(which), LIST_TOP, CARD_WIDTH, SEEN * LINE);
+}
+
+static double overflow(bool camera, const SoundList& list) { return std::max(0, int(list.devices.size()) + 1 - (camera ? CAMERAS_SEEN : SEEN)); }
 
 static int slotOfChosen(const SoundList& list)
 {
@@ -39,15 +52,16 @@ static SoundList fitted(SoundList list)
 
 void NotchMenu::refreshSounds()
 {
-    m_Status.inputs = fitted(m_Status.inputs);
-    m_Status.outputs = fitted(m_Status.outputs);
-    if (m_Inputs.devices == m_Status.inputs.devices && m_Outputs.devices == m_Status.outputs.devices) {
-        m_Inputs = m_Status.inputs;
-        m_Outputs = m_Status.outputs;
+    SoundList* fresh[LISTS] = {&m_Status.inputs, &m_Status.outputs, &m_Status.cameras};
+    bool same = true;
+    for (int i = 0; i < LISTS; i++) {
+        *fresh[i] = fitted(*fresh[i]);
+        same = same && m_Pickers[i].list.devices == fresh[i]->devices;
+        m_Pickers[i].list = *fresh[i];
+    }
+    if (same) {
         return;
     }
-    m_Inputs = m_Status.inputs;
-    m_Outputs = m_Status.outputs;
 
     // These buttons come last, so the others keep their place
     while (!m_Items.isEmpty() && m_Items.last().slot >= 0) {
@@ -58,31 +72,32 @@ void NotchMenu::refreshSounds()
             *index = -1;
         }
     }
-    for (const bool input : {true, false}) {
-        const SoundList& list = input ? m_Inputs : m_Outputs;
-        for (int slot = 0; slot <= list.devices.size(); slot++) {
-            const SoundDevice device = slot > 0 ? list.devices[slot - 1] : SoundDevice();
+    const QString follows[LISTS] = {phrase("Follows the mic chosen in the settings of the Mac"), phrase("Follows the output chosen in the settings of the Mac"),
+                                    phrase("Follows the camera preferred by the Mac")};
+    for (int i = 0; i < LISTS; i++) {
+        Picker& picker = m_Pickers[i];
+        const QRectF area = areaOf(i, i == CAMERAS, picker.list);
+        for (int slot = 0; slot <= picker.list.devices.size(); slot++) {
+            const SoundDevice device = slot > 0 ? picker.list.devices[slot - 1] : SoundDevice();
             QString hint;
             if (slot == 0) {
-                hint = input ? phrase("Follows the mic chosen in the settings of the Mac") : phrase("Follows the output chosen in the settings of the Mac");
+                hint = follows[i];
             }
             else if (!device.present) {
                 hint = phrase("Unplugged: the one of the Mac is used until it comes back");
             }
-            else if (input && device.kind == SoundDevice::Kind::Bluetooth) {
+            else if (i == MICS && device.kind == SoundDevice::Kind::Bluetooth) {
                 hint = phrase("A Bluetooth mic can lower the sound quality of the headset");
             }
-            m_Items.append({input ? Action::PickInput : Action::PickOutput, Kind::Device, SOUND_ROW + 2 + slot,
-                            QRectF(leftOf(input) + 8, LIST_TOP + slot * LINE + 1, CARD_WIDTH - 16, LINE - 2),
+            m_Items.append({actionOf(i), Kind::Device, (i == CAMERAS ? CAMERA_ROW + 1 : SOUND_ROW + 2) + slot,
+                            QRectF(area.left() + 8, area.top() + slot * LINE + 1, CARD_WIDTH - 16, LINE - 2),
                             slot == 0 ? phrase("Same as the Mac") : device.name, 0, hint, slot});
         }
-        double& scroll = input ? m_InputScroll : m_OutputScroll;
-        double& goal = input ? m_InputGoal : m_OutputGoal;
-        goal = std::min(goal, overflow(list));
-        scroll = std::min(scroll, overflow(list));
+        const double most = overflow(i == CAMERAS, picker.list);
+        picker.goal = std::min(picker.goal, most);
+        picker.scroll = std::min(picker.scroll, most);
+        picker.thumb = slotOfChosen(picker.list);
     }
-    m_InputThumb = slotOfChosen(m_Inputs);
-    m_OutputThumb = slotOfChosen(m_Outputs);
 }
 
 void NotchMenu::openSound()
@@ -91,47 +106,69 @@ void NotchMenu::openSound()
         return;
     }
     openPage(Page::Sound);
-    m_InputThumb = slotOfChosen(m_Inputs);
-    m_OutputThumb = slotOfChosen(m_Outputs);
-    m_InputGoal = m_InputScroll = std::clamp(m_InputThumb - SEEN + 1, 0.0, overflow(m_Inputs));
-    m_OutputGoal = m_OutputScroll = std::clamp(m_OutputThumb - SEEN + 1, 0.0, overflow(m_Outputs));
+    m_Drop = 0;
+    for (int i = 0; i < LISTS; i++) {
+        Picker& picker = m_Pickers[i];
+        picker.thumb = slotOfChosen(picker.list);
+        picker.goal = picker.scroll = std::clamp(picker.thumb - (i == CAMERAS ? CAMERAS_SEEN : SEEN) + 1, 0.0, overflow(i == CAMERAS, picker.list));
+    }
+}
+
+void NotchMenu::dropCameras(bool open)
+{
+    m_Dropped = open;
+    m_Hovered = m_Pressed = -1;
+    m_Dirty = true;
+    if (open) {
+        Picker& picker = m_Pickers[CAMERAS];
+        picker.thumb = slotOfChosen(picker.list);
+        picker.goal = picker.scroll = std::clamp(picker.thumb - CAMERAS_SEEN + 1, 0.0, overflow(true, picker.list));
+    }
+    else if (m_Focused >= 0) {
+        for (int i = 0; i < m_Items.size(); i++) {
+            if (m_Items[i].action == Action::OpenCameras) m_Focused = i;
+        }
+    }
 }
 
 QString NotchMenu::pickedDevice() const
 {
-    const SoundList& list = m_PickedInput ? m_Inputs : m_Outputs;
+    const SoundList& list = m_Pickers[m_PickedList].list;
     return m_PickedSlot > 0 && m_PickedSlot <= list.devices.size() ? list.devices[m_PickedSlot - 1].id : QString();
 }
 
 NotchMenu::Action NotchMenu::pick(int index)
 {
-    const Item& item = m_Items[index];
+    const Item item = m_Items[index];
     if (item.kind == Kind::Device) {
-        m_PickedInput = item.action == Action::PickInput;
+        m_PickedList = listOf(item.action);
         m_PickedSlot = item.slot;
+        if (m_PickedList == CAMERAS) {
+            dropCameras(false);
+        }
     }
     return item.action;
 }
 
 bool NotchMenu::isPicked(const Item& item) const
 {
-    return item.slot == slotOfChosen(item.action == Action::PickInput ? m_Inputs : m_Outputs);
+    return item.slot == slotOfChosen(m_Pickers[listOf(item.action)].list);
 }
 
 bool NotchMenu::isInList(const Item& item) const
 {
-    const QRectF rect = place(item);
-    return listArea(item.action == Action::PickInput).contains(rect.center());
+    const List list = listOf(item.action);
+    return areaOf(list, list == CAMERAS, m_Pickers[list].list).contains(place(item).center());
 }
 
 void NotchMenu::wheel(const QPointF& point, double lines)
 {
-    const bool input = point.x() < CENTER;
-    double& goal = input ? m_InputGoal : m_OutputGoal;
+    const List list = m_Dropped ? CAMERAS : point.x() < CENTER ? MICS : SPEAKERS;
+    Picker& picker = m_Pickers[list];
     m_WheelLeft += lines;
     const int whole = int(m_WheelLeft); // a trackpad gives fractions
     m_WheelLeft -= whole;
-    goal = std::clamp(goal - whole, 0.0, overflow(input ? m_Inputs : m_Outputs));
+    picker.goal = std::clamp(picker.goal - whole, 0.0, overflow(list == CAMERAS, picker.list));
     m_Dirty = true;
 }
 
@@ -141,80 +178,170 @@ void NotchMenu::revealFocused()
         return;
     }
     const Item& item = m_Items[m_Focused];
-    double& goal = item.action == Action::PickInput ? m_InputGoal : m_OutputGoal;
-    goal = std::clamp(goal, double(item.slot - SEEN + 1), double(item.slot));
+    const List list = listOf(item.action);
+    double& goal = m_Pickers[list].goal;
+    goal = std::clamp(goal, double(item.slot - (list == CAMERAS ? CAMERAS_SEEN : SEEN) + 1), double(item.slot));
 }
 
 double NotchMenu::scrollOf(const Item& item) const
 {
-    return item.slot < 0 ? 0 : LINE * (item.action == Action::PickInput ? m_InputScroll : m_OutputScroll);
+    return item.slot < 0 ? 0 : LINE * m_Pickers[listOf(item.action)].scroll;
 }
 
 bool NotchMenu::isSoundMoving() const
 {
-    return m_InputThumb != slotOfChosen(m_Inputs) || m_OutputThumb != slotOfChosen(m_Outputs) ||
-           m_InputScroll != m_InputGoal || m_OutputScroll != m_OutputGoal;
+    return m_Drop != (m_Dropped ? 1 : 0) || std::any_of(m_Pickers, m_Pickers + LISTS, [](const Picker& picker) {
+        return picker.thumb != slotOfChosen(picker.list) || picker.scroll != picker.goal;
+    });
 }
 
 void NotchMenu::advanceSound(double seconds)
 {
     const double speed = m_ReducedMotion ? 1e6 : 22;
-    glide(m_InputThumb, slotOfChosen(m_Inputs), seconds, speed);
-    glide(m_OutputThumb, slotOfChosen(m_Outputs), seconds, speed);
-    glide(m_InputScroll, m_InputGoal, seconds, speed);
-    glide(m_OutputScroll, m_OutputGoal, seconds, speed);
+    for (Picker& picker : m_Pickers) {
+        glide(picker.thumb, slotOfChosen(picker.list), seconds, speed);
+        glide(picker.scroll, picker.goal, seconds, speed);
+    }
+    glide(m_Drop, m_Dropped ? 1 : 0, seconds, speed);
+}
+
+static void paintThumb(QPainter& painter, const QRectF& area, double line)
+{
+    painter.save();
+    painter.setClipRect(area, Qt::IntersectClip);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(LIT);
+    painter.drawRoundedRect(QRectF(area.left() + 8, area.top() + line * LINE + 1, CARD_WIDTH - 16, LINE - 2), 18, 18);
+    painter.restore();
 }
 
 void NotchMenu::paintSoundCards(QPainter& painter) const
 {
-    for (const bool input : {true, false}) {
-        const SoundList& list = input ? m_Inputs : m_Outputs;
-        const double scroll = input ? m_InputScroll : m_OutputScroll;
+    for (const List i : {MICS, SPEAKERS}) {
+        const Picker& picker = m_Pickers[i];
         painter.setPen(Qt::NoPen);
         painter.setBrush(RAISED);
-        painter.drawRoundedRect(QRectF(leftOf(input), CARD_TOP, CARD_WIDTH, CARD_HEIGHT), 22, 22);
+        painter.drawRoundedRect(QRectF(leftOf(i), CARD_TOP, CARD_WIDTH, CARD_HEIGHT), 22, 22);
+        paintThumb(painter, areaOf(i, false, picker.list), picker.thumb - picker.scroll);
 
-        painter.save();
-        painter.setClipRect(listArea(input), Qt::IntersectClip);
-        const double y = LIST_TOP + ((input ? m_InputThumb : m_OutputThumb) - scroll) * LINE + 1;
-        painter.setBrush(LIT);
-        painter.drawRoundedRect(QRectF(leftOf(input) + 8, y, CARD_WIDTH - 16, LINE - 2), 18, 18);
-        painter.restore();
-
-        if (list.devices.isEmpty()) {
+        if (picker.list.devices.isEmpty()) {
             painter.setPen(MUTED);
             painter.setFont(font(13, QFont::Normal));
-            drawLabel(painter, QRectF(leftOf(input) + 20, LIST_TOP + LINE + 8, CARD_WIDTH - 40, 24), Qt::AlignCenter,
-                      input ? phrase("No mic found") : phrase("No output found"));
+            drawLabel(painter, QRectF(leftOf(i) + 20, LIST_TOP + LINE + 8, CARD_WIDTH - 40, 24), Qt::AlignCenter,
+                      i == MICS ? phrase("No mic found") : phrase("No output found"));
         }
     }
 }
 
 // Above the lines: what is cut fades away instead of stopping dead
-void NotchMenu::paintSoundEdges(QPainter& painter) const
+void NotchMenu::paintListEdges(QPainter& painter, int which) const
 {
-    for (const bool input : {true, false}) {
-        const double scroll = input ? m_InputScroll : m_OutputScroll, most = overflow(input ? m_Inputs : m_Outputs);
-        const QRectF area = listArea(input).adjusted(8, 0, -8, 0); // clear of the rounded corners
-        for (const bool top : {true, false}) {
-            const double hidden = std::clamp(top ? scroll : most - scroll, 0.0, 1.0);
-            if (hidden <= 0) {
-                continue;
-            }
-            const QRectF edge(area.left(), top ? area.top() - 1 : area.bottom() - 25, area.width(), 26);
-            QLinearGradient veil(edge.topLeft(), edge.bottomLeft());
-            veil.setColorAt(top ? 0 : 1, fade(RAISED, hidden));
-            veil.setColorAt(top ? 1 : 0, fade(RAISED, 0));
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(veil);
-            painter.drawRect(edge);
-            const QPointF c(area.center().x(), top ? area.top() + 4 : area.bottom() + 1);
-            const double tip = top ? -2.5 : 2.5;
-            painter.setBrush(Qt::NoBrush);
-            painter.setPen(QPen(fade(LIT, hidden), 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            painter.drawPolyline(QPolygonF({c + QPointF(-6, -tip), c + QPointF(0, tip), c + QPointF(6, -tip)}));
+    const Picker& picker = m_Pickers[which];
+    const double most = overflow(which == CAMERAS, picker.list);
+    const QRectF area = areaOf(which, which == CAMERAS, picker.list).adjusted(8, 0, -8, 0); // clear of the rounded corners
+    for (const bool top : {true, false}) {
+        const double hidden = std::clamp(top ? picker.scroll : most - picker.scroll, 0.0, 1.0);
+        if (hidden <= 0) {
+            continue;
+        }
+        const QRectF edge(area.left(), top ? area.top() - 1 : area.bottom() - 25, area.width(), 26);
+        QLinearGradient veil(edge.topLeft(), edge.bottomLeft());
+        veil.setColorAt(top ? 0 : 1, fade(RAISED, hidden));
+        veil.setColorAt(top ? 1 : 0, fade(RAISED, 0));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(veil);
+        painter.drawRect(edge);
+        const QPointF c(area.center().x(), top ? area.top() + 4 : area.bottom() + 1);
+        const double tip = top ? -2.5 : 2.5;
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(fade(LIT, hidden), 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawPolyline(QPolygonF({c + QPointF(-6, -tip), c + QPointF(0, tip), c + QPointF(6, -tip)}));
+    }
+}
+
+static void paintPhone(QPainter& painter, const QPointF& c)
+{
+    painter.drawRoundedRect(QRectF(c.x() - 5, c.y() - 8.5, 10, 17), 2.6, 2.6);
+    painter.drawLine(c + QPointF(-1.2, -5.6), c + QPointF(1.2, -5.6));
+}
+
+// The camera in use, and the arrow that opens the others
+void NotchMenu::paintDropdown(QPainter& painter, const Item& item) const
+{
+    const SoundList& list = m_Pickers[CAMERAS].list;
+    const int slot = slotOfChosen(list);
+    const SoundDevice device = slot > 0 ? list.devices[slot - 1] : SoundDevice();
+    const bool usable = !list.devices.isEmpty() && device.present;
+    const QRectF rect = place(item);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(mix(RAISED, RAISED_HOVER, std::max(item.glow, m_Drop)));
+    painter.drawRoundedRect(rect, 22, 22);
+    if (m_Drop > 0) {
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(fade(LIT, 0.55 * m_Drop), 1.4));
+        painter.drawRoundedRect(rect.adjusted(0.7, 0.7, -0.7, -0.7), 21.3, 21.3);
+    }
+
+    const QColor color = usable ? mix(TEXT, Qt::white, item.glow * 0.5) : MUTED;
+    const QPointF c(rect.left() + 29, rect.center().y());
+    if (device.kind == SoundDevice::Kind::Phone) {
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(usable ? LIT : MUTED, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        paintPhone(painter, c);
+    }
+    else {
+        paintDevice(painter, true, c, usable ? LIT : MUTED);
+    }
+
+    const double left = rect.left() + 50, room = rect.right() - left - 46;
+    const QString name = slot > 0 ? device.name : list.devices.isEmpty() ? phrase("No camera found") : list.standard.isEmpty() ? phrase("Same as the Mac") : list.standard;
+    painter.setPen(color);
+    painter.setFont(font(14, QFont::Medium));
+    painter.drawText(QRectF(left, rect.top(), room, rect.height()), Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(painter.font()).elidedText(name, Qt::ElideRight, room));
+
+    // It turns over as the list opens
+    const QPointF arrow(rect.right() - 28, rect.center().y());
+    const double tip = 3 - 6 * m_Drop;
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(mix(MUTED, LIT, std::max(item.glow, m_Drop)), 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPolyline(QPolygonF({arrow + QPointF(-5.5, -tip), arrow + QPointF(0, tip), arrow + QPointF(5.5, -tip)}));
+}
+
+void NotchMenu::paintCameras(QPainter& painter) const
+{
+    if (m_Drop <= 0) {
+        return;
+    }
+    // The rest of the page steps back
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(fade(Qt::black, 0.55 * m_Drop));
+    for (const int column : {0, 1}) {
+        painter.drawRoundedRect(QRectF(leftOf(column), CARD_TOP, CARD_WIDTH, CARD_HEIGHT), 22, 22);
+    }
+    painter.drawRoundedRect(QRectF(leftOf(0), CAMERA_TOP, CARD_WIDTH, 44), 22, 22);
+
+    const Picker& picker = m_Pickers[CAMERAS];
+    const QRectF panel = cameraPanel(picker.list);
+    painter.save();
+    painter.setOpacity(painter.opacity() * m_Drop);
+    painter.translate(0, (1 - m_Drop) * 12);
+    for (int i = 5; i > 0; i--) {
+        painter.setBrush(QColor(0, 0, 0, 38));
+        painter.drawRoundedRect(panel.adjusted(-i * 2, -i * 2, i * 2, i * 2), 22 + i * 2, 22 + i * 2);
+    }
+    painter.setPen(QPen(fade(LIT, 0.35), 1.2));
+    painter.setBrush(RAISED);
+    painter.drawRoundedRect(panel.adjusted(0.6, 0.6, -0.6, -0.6), 22, 22);
+    paintThumb(painter, areaOf(CAMERAS, true, picker.list), picker.thumb - picker.scroll);
+    for (int i = 0; i < m_Items.size(); i++) {
+        if (m_Items[i].action == Action::PickCamera) {
+            painter.save();
+            paintItem(painter, i);
+            painter.restore();
         }
     }
+    paintListEdges(painter, CAMERAS);
+    painter.restore();
 }
 
 static void paintSpeaker(QPainter& painter, const QPointF& c, const QColor& color, double waves)
@@ -238,13 +365,13 @@ void NotchMenu::paintSoundButton(QPainter& painter, const Item& item) const
 
 void NotchMenu::paintDeviceLine(QPainter& painter, const Item& item, const QRectF& rect) const
 {
-    const bool input = item.action == Action::PickInput;
-    const SoundList& list = input ? m_Inputs : m_Outputs;
+    const List which = listOf(item.action);
+    const SoundList& list = m_Pickers[which].list;
     const SoundDevice device = item.slot > 0 && item.slot <= list.devices.size() ? list.devices[item.slot - 1] : SoundDevice();
-    painter.setClipRect(listArea(input), Qt::IntersectClip);
+    painter.setClipRect(areaOf(which, which == CAMERAS, list), Qt::IntersectClip);
 
     // Dark on the light as it passes under the line, not only once it has arrived
-    const double lit = std::clamp(1 - std::abs((input ? m_InputThumb : m_OutputThumb) - item.slot), 0.0, 1.0);
+    const double lit = std::clamp(1 - std::abs(m_Pickers[which].thumb - item.slot), 0.0, 1.0);
     painter.setPen(Qt::NoPen);
     painter.setBrush(fade(RAISED_HOVER, item.glow * (1 - lit)));
     painter.drawRoundedRect(rect, 18, 18);
@@ -269,11 +396,14 @@ void NotchMenu::paintDeviceLine(QPainter& painter, const Item& item, const QRect
         painter.drawLine(c + QPointF(0, 3.5), c + QPointF(0, 7));
         painter.drawLine(c + QPointF(-4, 7), c + QPointF(4, 7));
     }
-    else if (input) {
+    else if (device.kind == SoundDevice::Kind::Phone) {
+        paintPhone(painter, c);
+    }
+    else if (which != SPEAKERS) {
         painter.save();
         painter.translate(c);
         painter.scale(0.86, 0.86);
-        paintDevice(painter, false, QPointF(0, 0), pen.color());
+        paintDevice(painter, which == CAMERAS, QPointF(0, 0), pen.color());
         painter.restore();
     }
     else {

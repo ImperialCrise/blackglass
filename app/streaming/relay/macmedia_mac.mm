@@ -1,4 +1,5 @@
 #include "macmedia.h"
+#include "maccamera.h"
 #include "macsound.h"
 #include "settings/phrases.h"
 
@@ -30,6 +31,7 @@ using VideoCallback = std::function<void(const QByteArray&, bool)>;
 - (void)start;
 - (void)stop;
 - (void)stopAndWait;
+- (void)follow;
 - (void)requestKeyframe;
 - (void)encoded:(CMSampleBufferRef)sample;
 @end
@@ -48,6 +50,8 @@ static void videoEncoded(void* camera, void*, OSStatus status, VTEncodeInfoFlags
     AVCaptureSession* _session;
     VTCompressionSessionRef _encoder;
     std::atomic<bool> _keyframe;
+    bool _on;
+    QString _id; // the camera that is open
 }
 
 - (instancetype)initWithCallback:(VideoCallback)callback {
@@ -66,15 +70,35 @@ static void videoEncoded(void* camera, void*, OSStatus status, VTEncodeInfoFlags
 }
 
 - (void)start {
-    dispatch_async(_queue, ^{ @autoreleasepool { [self open]; } });
+    dispatch_async(_queue, ^{ @autoreleasepool { _on = true; [self open]; } });
+}
+
+// Another camera was chosen, plugged or unplugged
+- (void)follow {
+    dispatch_async(_queue, ^{ @autoreleasepool {
+        AVCaptureDevice* device = _on ? [self wanted] : nil;
+        if (device != nil && (_session == nil || QString::fromNSString(device.uniqueID) != _id)) {
+            [self close];
+            [self open];
+        }
+    } });
+}
+
+- (AVCaptureDevice*)wanted {
+    const QString chosen = MacCamera::chosen();
+    AVCaptureDevice* device = chosen.isEmpty() ? nil : [AVCaptureDevice deviceWithUniqueID:chosen.toNSString()];
+    if (device == nil || !device.connected) {
+        device = [AVCaptureDevice systemPreferredCamera];
+    }
+    return device != nil ? device : [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
 }
 
 - (void)stop {
-    dispatch_async(_queue, ^{ @autoreleasepool { [self close]; } });
+    dispatch_async(_queue, ^{ @autoreleasepool { _on = false; [self close]; } });
 }
 
 - (void)stopAndWait {
-    dispatch_sync(_queue, ^{ @autoreleasepool { [self close]; } });
+    dispatch_sync(_queue, ^{ @autoreleasepool { _on = false; [self close]; } });
 }
 
 - (void)requestKeyframe {
@@ -85,10 +109,7 @@ static void videoEncoded(void* camera, void*, OSStatus status, VTEncodeInfoFlags
     if (_session != nil) {
         return;
     }
-    AVCaptureDevice* device = [AVCaptureDevice systemPreferredCamera];
-    if (device == nil) {
-        device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
-    }
+    AVCaptureDevice* device = [self wanted];
     NSError* error = nil;
     AVCaptureDeviceInput* input = device != nil ? [AVCaptureDeviceInput deviceInputWithDevice:device error:&error] : nil;
     if (input == nil) {
@@ -139,6 +160,7 @@ static void videoEncoded(void* camera, void*, OSStatus status, VTEncodeInfoFlags
 
     _encoder = encoder;
     _session = session;
+    _id = QString::fromNSString(device.uniqueID);
     _keyframe = true;
     [session startRunning];
 }
@@ -234,11 +256,13 @@ MacMedia::MacMedia(const Events& events) : d(new Private)
     d->events = events;
     d->camera = [[BlackglassCamera alloc] initWithCallback:events.video];
     MacSound::watchInput(events.micChanged);
+    MacCamera::watch([camera = d->camera] { [camera follow]; });
 }
 
 MacMedia::~MacMedia()
 {
     MacSound::watchInput({});
+    MacCamera::watch({});
     stopMic();
     [d->camera stopAndWait];
     [d->camera release];

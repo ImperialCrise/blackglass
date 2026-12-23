@@ -10,7 +10,17 @@ Item {
     height: 600
 
     // What main.qml usually provides
-    QtObject { id: window; property bool visible: true }
+    QtObject {
+        id: window
+        property bool visible: true
+        // macOS handles what was waiting while the window opens: the session that just ended is deleted there
+        property var ending: null
+        onVisibleChanged: if (visible && ending) {
+            ending.destroy()
+            ending = null
+            test.wait(20)
+        }
+    }
     QtObject { id: toolBar; property bool visible: true }
     QtObject {
         id: streamSegueErrorDialog
@@ -24,6 +34,7 @@ Item {
     Component { id: sessions; Session {} }
 
     TestCase {
+        id: test
         name: "Reconnection"
         when: windowShown
 
@@ -83,6 +94,17 @@ Item {
             segue.session.sessionFinished(0)
             tryCompare(stackView, "depth", 1)
             compare(streamSegueErrorDialog.opened, 0)
+        }
+
+        function test_sessionSupprimeeQuandLaFenetreRevient() {
+            stream()
+            window.ending = segue.session
+            segue.session.lose()
+            verify(segue.reconnecting)
+            compare(reconnector.starts, 1)
+            compare(reconnector.missing, 0)
+            answer().connectionStarted()
+            verify(!segue.reconnecting)
         }
 
         function test_reglagesChangesDepuisLEncoche() {

@@ -70,10 +70,12 @@ public:
         // The page that tells how the PC is doing
         OpenHealth,
         FixIt,
-        // The page that chooses the mic and the output
+        // The page that chooses the mic, the output and the camera
         OpenSound,
         PickInput,
         PickOutput,
+        OpenCameras,
+        PickCamera,
         // Answers to a question
         NotNow,
         Allow
@@ -123,7 +125,7 @@ public:
         double hostMs = -1, decodeMs = -1; // time spent on each frame, on the PC then here
         PcHealth health {};
         Verdict verdict {};
-        SoundList inputs {}, outputs {}; // those of the Mac
+        SoundList inputs {}, outputs {}, cameras {}; // those of the Mac
     };
 
     NotchMenu();
@@ -154,7 +156,7 @@ public:
     bool isInPage() const { return isOpen() && m_Page != Page::Menu; }
     bool isInHealth() const { return isOpen() && m_Page == Page::Health; }
     bool isInSound() const { return isOpen() && m_Page == Page::Sound; }
-    // After PickInput or PickOutput; empty: the one of macOS
+    // After PickInput, PickOutput or PickCamera; empty: the one of macOS
     QString pickedDevice() const;
     // On the sound page, for long lists
     void wheel(const QPointF& point, double lines);
@@ -252,7 +254,7 @@ public:
 
 private:
     enum class State { Hidden, Island, Handle, Peek, Notice, Mode, Work, Question, Card, Open };
-    enum class Kind { Segment, Toggle, Tile, Plain, Danger, More, Live, Link, Back, Slider, Apply, Player, Zone, Round, Device };
+    enum class Kind { Segment, Toggle, Tile, Plain, Danger, More, Live, Link, Back, Slider, Apply, Player, Zone, Round, Device, Dropdown };
     enum class Page { Menu, Settings, Health, Sound };
 
     struct Spring {
@@ -308,7 +310,17 @@ private:
     double gaugeTarget(int index) const;
     QString fixText() const;
     void setBitrateAt(double x);
+    // The lists of the sound page. The cameras are in a list that drops down.
+    enum List { MICS, SPEAKERS, CAMERAS, LISTS };
+    struct Picker {
+        SoundList list; // the one the buttons were made for
+        double thumb = 0; // which line is lit, on its way to the next one
+        double scroll = 0, goal = 0; // in lines
+    };
+    static List listOf(Action action) { return action == Action::PickInput ? MICS : action == Action::PickOutput ? SPEAKERS : CAMERAS; }
+    static Action actionOf(int list) { return list == MICS ? Action::PickInput : list == SPEAKERS ? Action::PickOutput : Action::PickCamera; }
     void refreshSounds();
+    void dropCameras(bool open);
     Action pick(int index);
     bool isPicked(const Item& item) const;
     bool isInList(const Item& item) const;
@@ -316,9 +328,11 @@ private:
     double scrollOf(const Item& item) const;
     bool isSoundMoving() const;
     void advanceSound(double seconds);
-    bool canChooseSound() const { return !m_Inputs.devices.isEmpty() || !m_Outputs.devices.isEmpty(); }
+    bool canChooseSound() const { return std::any_of(m_Pickers, m_Pickers + LISTS, [](const Picker& picker) { return !picker.list.devices.isEmpty(); }); }
     void paintSoundCards(QPainter& painter) const;
-    void paintSoundEdges(QPainter& painter) const;
+    void paintListEdges(QPainter& painter, int list) const;
+    void paintDropdown(QPainter& painter, const Item& item) const;
+    void paintCameras(QPainter& painter) const;
     void paintSoundButton(QPainter& painter, const Item& item) const;
     void paintDeviceLine(QPainter& painter, const Item& item, const QRectF& rect) const;
     void change(const Tuning& draft);
@@ -360,7 +374,7 @@ private:
     void paintItem(QPainter& painter, int index) const;
     void paintIcon(QPainter& painter, Action action, const QPointF& center, const QColor& color) const;
 
-    static constexpr int SETTINGS_ROW = 10, HEALTH_ROW = 20, SOUND_ROW = 30;
+    static constexpr int SETTINGS_ROW = 10, HEALTH_ROW = 20, SOUND_ROW = 30, CAMERA_ROW = 40;
     static constexpr int GAUGES = 4;
 
     State m_State = State::Hidden;
@@ -406,11 +420,11 @@ private:
     double m_CardContent = 0;
     double m_CardTime = 0;
     double m_Gauges[GAUGES] = {};
-    SoundList m_Inputs, m_Outputs; // those the buttons were made for
-    double m_InputThumb = 0, m_OutputThumb = 0; // which line is lit, on its way to the next one
-    double m_InputScroll = 0, m_OutputScroll = 0, m_InputGoal = 0, m_OutputGoal = 0; // in lines
+    Picker m_Pickers[LISTS];
     double m_WheelLeft = 0;
-    bool m_PickedInput = false;
+    bool m_Dropped = false; // the list of cameras is open
+    double m_Drop = 0;
+    List m_PickedList = MICS;
     int m_PickedSlot = 0;
     int m_Battery = -1; // in %
     bool m_Plugged = false;

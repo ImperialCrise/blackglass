@@ -203,12 +203,21 @@ int main(int argc, char** argv)
         sounds.inputs = {{{"1", "MacBook Air Microphone", Kind::BuiltIn}, {"2", "AirPods Pro", Kind::Bluetooth}, {"3", "Yeti Stereo Microphone", Kind::Other}}, "", "MacBook Air Microphone"};
         sounds.outputs = {{{"4", "MacBook Air Speakers", Kind::BuiltIn}, {"5", "AirPods Pro", Kind::Bluetooth}, {"6", "DELL U2723QE", Kind::Screen}, {"7", "External Headphones with a very long name indeed", Kind::Headphones},
                            {"8", "Microsoft Teams Audio", Kind::Other}, {"9", "Speakers of the living room", Kind::Other, false}}, "5", "MacBook Air Speakers"};
+        sounds.cameras = {{{"a", "MacBook Air Camera", Kind::BuiltIn}, {"b", "iPhone Camera", Kind::Phone}, {"c", "Logitech BRIO", Kind::Other}}, "", "MacBook Air Camera"};
         menu.setStatus(sounds);
         menu.pointerMoved(menu.centerOf(NotchMenu::Action::OpenSound)); run(30); onDesktop(menu, 162).save(dir + "notch-sound-button.png");
         menu.openSound(); run(90); menu.pointerMoved(menu.centerOf(NotchMenu::Action::PickInput, 2)); run(30); onDesktop(menu, 162).save(dir + "notch-sound-page.png");
         sounds.inputs.chosen = "2"; sounds.outputs.chosen = "9"; sounds.relay = false;
         menu.setStatus(sounds); run(5); onDesktop(menu, 162).save(dir + "notch-sound-moving.png");
         menu.wheel(QPointF(NotchMenu::CANVAS_WIDTH - 100, 200), -5); run(90); onDesktop(menu, 162).save(dir + "notch-sound-scrolled.png");
+        sounds.relay = true; menu.setStatus(sounds); menu.wheel(QPointF(NotchMenu::CANVAS_WIDTH - 100, 200), 9);
+        menu.tune(NotchMenu::Action::OpenCameras); run(4); onDesktop(menu, 162).save(dir + "notch-sound-dropping.png");
+        run(60); menu.pointerMoved(menu.centerOf(NotchMenu::Action::PickCamera, 2)); run(30); onDesktop(menu, 162).save(dir + "notch-sound-cameras.png");
+        menu.tune(NotchMenu::Action::OpenCameras);
+        sounds.cameras.chosen = "b"; sounds.camera = true; menu.setStatus(sounds); run(60); onDesktop(menu, 162).save(dir + "notch-sound-chosen.png");
+        menu.tune(NotchMenu::Action::OpenCameras); for (const char* id : {"d", "e", "f"}) sounds.cameras.devices.append({id, "Capture card", Kind::Other});
+        sounds.cameras.devices.last().present = false; menu.setStatus(sounds); run(60); onDesktop(menu, 162).save(dir + "notch-sound-many.png");
+        menu.tune(NotchMenu::Action::OpenCameras); sounds.cameras = {}; menu.setStatus(sounds); run(60); onDesktop(menu, 162).save(dir + "notch-sound-none.png");
         menu.pointerMoved(QPointF(5, 5)); run(60);
         std::printf("sound at rest: %s\n", menu.isAnimating() ? "still moving" : "still");
         menu.setStatus(status); menu.closePage(); run(90);

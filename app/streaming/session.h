@@ -187,6 +187,7 @@ private:
     QSize sizeOf(const NotchMenu::Tuning& tuning) const;
     int advisedBitrate(const NotchMenu::Tuning& tuning) const; // in Mbps
     // False when only a whole new session can apply them
+    void findOtherFormat(SDL_Window* testWindow);
     bool beginRestart(const NotchMenu::Tuning& tuning, NotchController* menu);
     void restartConnection(); // on its own thread
     void endRestart(NotchController* menu);
@@ -318,6 +319,7 @@ private:
     NetworkPath m_Path;
     QSize m_ExactSize; // of the Mac screen, in pixels
     bool m_StartedExact = false;
+    int m_OtherFormat = 0; // the same codec with sharp text if it is off, without it if it is on; 0: cannot switch live
     // One picture dot = one pixel, as long as the picture is in full screen
     std::unique_ptr<PixelPerfectDisplay> m_PixelPerfect;
     ScreenFollower m_ScreenFollower;

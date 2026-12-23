@@ -45,6 +45,11 @@ Reconnector::~Reconnector()
 void Reconnector::start(Session* lost)
 {
     cancel();
+    if (lost == nullptr) {
+        qWarning() << "The lost session is already gone";
+        emit gaveUp();
+        return;
+    }
 
     // A connection that held well gives the next one its full time again
     if (!m_Started || lost->ranWell()) {

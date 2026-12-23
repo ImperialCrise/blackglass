@@ -54,10 +54,11 @@ struct Host : NotchHost {
     void applyTuning(const NotchMenu::Tuning& tuning) override { applied.append(tuning); }
     int advisedBitrate(const NotchMenu::Tuning& tuning) override { return tuning.fps == 30 ? 40 : tuning.fps == 60 ? 60 : 85; }
     QStringList chosen;
-    void soundChosen(bool input, const QString& device) override
+    void deviceChosen(NotchMenu::Action list, const QString& device) override
     {
-        chosen.append((input ? "in " : "out ") + device);
-        (input ? status.inputs : status.outputs).chosen = device;
+        const bool input = list == NotchMenu::Action::PickInput, output = list == NotchMenu::Action::PickOutput;
+        chosen.append((input ? "in " : output ? "out " : "cam ") + device);
+        (input ? status.inputs : output ? status.outputs : status.cameras).chosen = device;
     }
     int picture = 0, settled = 0;
     void pictureMoved(int points, bool done) override { picture = points; settled += done; }
@@ -132,6 +133,34 @@ int main(int argc, char** argv)
       CHECK(!b.move(640, 0)); b.wait(80); CHECK(!b.controller.menu().isPeeking());
       b.wait(150); CHECK(b.controller.menu().isPeeking());
       b.wait(400); CHECK(b.isOpen() && b.host.opened == 1); }
+    { reset(); Bench b; // the camera, in a list that drops down
+      using A = NotchMenu::Action;
+      auto tap = [&](int code) { b.key(SDL_Scancode(code), true); b.key(SDL_Scancode(code), false); b.wait(200); };
+      b.host.status.relay = true;
+      b.host.status.cameras = {{{"f", "Mac", SoundDevice::Kind::BuiltIn}, {"p", "Phone", SoundDevice::Kind::Phone}}, "", "Mac"};
+      b.host.status.outputs = {{{"s", "Speaker", SoundDevice::Kind::BuiltIn}}, "", "Speaker"};
+      b.shortcut(); b.wait(900); b.clickOn(A::OpenSound); b.wait(900);
+      CHECK(b.controller.menu().isInSound());
+      b.clickOn(A::PickCamera, 1); b.wait(300); CHECK(!b.host.chosen.contains("cam f")); // closed: no click
+      b.host.chosen.clear(); b.host.actions.clear();
+      b.clickOn(A::ToggleCamera); CHECK(b.host.actions == QVector<A> {A::ToggleCamera});
+      b.clickOn(A::OpenCameras); b.wait(400);
+      b.clickOn(A::PickCamera, 2); b.wait(400); CHECK(b.host.chosen == QStringList {"cam p"} && b.isOpen());
+      b.clickOn(A::PickCamera, 1); b.wait(300); CHECK(!b.host.chosen.contains("cam f")); // it closed by itself
+      b.host.chosen.clear(); b.host.actions.clear();
+      b.clickOn(A::OpenCameras); b.wait(400); b.clickOn(A::ToggleSound); b.wait(400); // a click elsewhere only closes the list
+      CHECK(b.host.actions.isEmpty() && b.host.chosen.isEmpty() && b.controller.menu().isInSound());
+      b.clickOn(A::ToggleSound); CHECK(b.host.actions == QVector<A> {A::ToggleSound});
+      b.clickOn(A::OpenCameras); b.wait(400); tap(SDL_SCANCODE_ESCAPE); CHECK(b.controller.menu().isInSound()); // the list first
+      b.clickOn(A::OpenCameras); b.wait(400); // from the keyboard: the camera in use, the one above, choose it
+      b.move(640, 60); tap(SDL_SCANCODE_DOWN); tap(SDL_SCANCODE_UP); tap(SDL_SCANCODE_RETURN); CHECK(b.host.chosen == QStringList {"cam f"});
+      // Back on the button; up and down again stay in the same column
+      tap(SDL_SCANCODE_UP); tap(SDL_SCANCODE_RETURN); CHECK(b.host.chosen.last() == "out s");
+      tap(SDL_SCANCODE_DOWN); tap(SDL_SCANCODE_RETURN); tap(SDL_SCANCODE_DOWN); tap(SDL_SCANCODE_UP); tap(SDL_SCANCODE_RETURN); CHECK(b.host.chosen.last() == "cam ");
+      // Unplugged while the list is open
+      b.clickOn(A::OpenCameras); b.host.status.cameras.devices.removeLast(); b.controller.refresh(); b.wait(400);
+      b.clickOn(A::PickCamera, 1); CHECK(b.host.chosen.last() == "cam f");
+      tap(SDL_SCANCODE_ESCAPE); tap(SDL_SCANCODE_ESCAPE); CHECK(!b.isOpen()); }
     { reset(); Bench b; // the mic and the output
       using A = NotchMenu::Action;
       b.shortcut(); b.wait(900); b.clickOn(A::OpenSound); b.wait(500);
@@ -149,7 +178,8 @@ int main(int argc, char** argv)
       // The chosen one is in sight although it was the ninth
       b.clickOn(A::PickOutput, 7); b.wait(300); CHECK(b.host.chosen.last() == "out 8" && b.host.chosen.size() == 3);
       b.clickOn(A::PickOutput, 0); CHECK(b.host.chosen.size() == 3); // out of sight: no click
-      b.wheel(1); b.wheel(1); b.wheel(1); b.wait(600);
+      for (int i = 0; i < 4; i++) b.wheel(1);
+      b.wait(600);
       b.clickOn(A::PickOutput, 0); b.wait(300); CHECK(b.host.chosen.last() == "out ");
       CHECK(b.isOpen() && b.host.picture == 0); // the wheel did not move the picture
       b.host.status.relay = false; b.controller.refresh(); b.clickOn(A::ToggleMic); CHECK(b.host.actions.isEmpty());

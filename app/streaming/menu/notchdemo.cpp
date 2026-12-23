@@ -51,7 +51,10 @@ public:
         status.tuning = tuning;
         applied = SDL_GetTicks();
     }
-    void soundChosen(bool input, const QString& device) override { (input ? status.inputs : status.outputs).chosen = device; }
+    void deviceChosen(NotchMenu::Action list, const QString& device) override
+    {
+        (list == NotchMenu::Action::PickInput ? status.inputs : list == NotchMenu::Action::PickOutput ? status.outputs : status.cameras).chosen = device;
+    }
     int advisedBitrate(const NotchMenu::Tuning& tuning) override { return tuning.fps >= 60 ? 60 : 30; }
     void healthWatched(bool watched) override { SDL_Log("Health watched %d", watched); }
     void cardClicked(const NotchCard&) override {}
@@ -107,6 +110,7 @@ static int savePictures(const QString& folder)
     using Kind = SoundDevice::Kind;
     status.inputs = {{{"1", "MacBook Air Microphone", Kind::BuiltIn}, {"2", "AirPods Pro", Kind::Bluetooth}, {"3", "USB Microphone", Kind::Other}}, "3", "MacBook Air Microphone"};
     status.outputs = {{{"4", "MacBook Air Speakers", Kind::BuiltIn}, {"5", "AirPods Pro", Kind::Bluetooth}, {"6", "Studio Monitor", Kind::Screen}}, "5", "MacBook Air Speakers"};
+    status.cameras = {{{"7", "MacBook Air Camera", Kind::BuiltIn}, {"8", "iPhone Camera", Kind::Phone}}, "", "MacBook Air Camera"};
     menu.setAdvice([](const NotchMenu::Tuning&) { return 60; });
     menu.setStatus(status);
     menu.setNotch(162, 32);

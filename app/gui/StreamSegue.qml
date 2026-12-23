@@ -105,7 +105,13 @@ Item {
     {
         detachSession()
         reconnecting = true
-        if (session.settingsChanged) {
+        const settingsChanged = session.settingsChanged
+
+        // Before anything else: the session may be deleted as soon as the window opens
+        reconnector.start(session)
+        session = null
+
+        if (settingsChanged) {
             stageText = qsTr("Applying your settings…")
             hintText.text = qsTr("Your apps stay open on the PC.")
         }
@@ -118,10 +124,6 @@ Item {
         hintText.visible = true
         window.visible = true
         SdlGamepadKeyNavigation.enable()
-        reconnector.start(session)
-
-        // It destroys itself: decide nothing else based on it
-        session = null
     }
 
     function cancelReconnection()

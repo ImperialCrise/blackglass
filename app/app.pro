@@ -272,6 +272,7 @@ HEADERS += \
     streaming/relay/screenshotwatcher.h \
     streaming/relay/macmedia.h \
     streaming/relay/macsound.h \
+    streaming/relay/maccamera.h \
     streaming/menu/sounddevices.h \
     streaming/relay/macbridge.h \
     streaming/displaymode.h \
@@ -471,6 +472,7 @@ macx {
         streaming/video/cliprecorder_mac.mm \
         streaming/relay/macmedia_mac.mm \
         streaming/relay/macsound_mac.mm \
+        streaming/relay/maccamera_mac.mm \
         streaming/video/ffmpeg-renderers/vt_base.mm \
         streaming/video/ffmpeg-renderers/vt_avsamplelayer.mm \
         streaming/video/ffmpeg-renderers/vt_metal.mm \
@@ -485,7 +487,7 @@ macx {
         streaming/video/videodemo.h
 }
 !macx {
-    SOURCES += streaming/menu/notchlayer_none.cpp streaming/relay/macmedia_none.cpp streaming/relay/macsound_none.cpp streaming/video/cliprecorder_none.cpp
+    SOURCES += streaming/menu/notchlayer_none.cpp streaming/relay/macmedia_none.cpp streaming/relay/macsound_none.cpp streaming/relay/maccamera_none.cpp streaming/video/cliprecorder_none.cpp
 }
 discord-rpc {
     message(Discord integration enabled)

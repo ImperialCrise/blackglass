@@ -25,7 +25,7 @@ static const double OPEN_HEIGHT = 334;
 static const double COMPACT_HEIGHT = 172;
 static const double SETTINGS_HEIGHT = 374;
 static const double HEALTH_HEIGHT = 384;
-static const double SOUND_HEIGHT = 374;
+static const double SOUND_HEIGHT = 390;
 static const double NOTICE_HEIGHT = 46;
 static const double QUESTION_HEIGHT = 124;
 static const double MODE_HEIGHT = 88;
@@ -119,7 +119,7 @@ NotchMenu::NotchMenu()
     m_Items.append({Action::OpenSettings, Kind::Link, 0, QRectF(LEFT, 51, 200, 26), "", 0, phrase("Bitrate, frames per second, sound and more")});
 
     // Next to it; refreshLink() puts it in place
-    m_Items.append({Action::OpenSound, Kind::Round, 0, QRectF(LEFT, 51, 26, 26), "", 0, phrase("Choose the mic and where the sound goes")});
+    m_Items.append({Action::OpenSound, Kind::Round, 0, QRectF(LEFT, 51, 26, 26), "", 0, phrase("Choose the mic, the camera and where the sound goes")});
 
     // The network curve leads to the page that explains it
     m_Items.append({Action::OpenHealth, Kind::Zone, 0, QRectF(RIGHT - 300, 16, 312, 60), "", 0, phrase("How the PC is doing, and what slows it down")});
@@ -153,6 +153,8 @@ NotchMenu::NotchMenu()
     m_Items.append({Action::ClosePage, Kind::Back, SOUND_ROW, QRectF(LEFT, 26, 40, 40), "", 0, phrase("Back to the menu")});
     m_Items.append({Action::ToggleMic, Kind::Toggle, SOUND_ROW + 1, QRectF(LEFT, 88, 299, 44), phrase("Mic sent to the PC"), 0, phrase("PC apps can use the mic of the Mac")});
     m_Items.append({Action::ToggleSound, Kind::Toggle, SOUND_ROW + 1, QRectF(LEFT + 309, 88, 299, 44), phrase("PC sound"), 0, phrase("Cuts the PC only, the Mac keeps its sound")});
+    m_Items.append({Action::ToggleCamera, Kind::Toggle, CAMERA_ROW, QRectF(LEFT, 306, 299, 44), phrase("Camera sent to the PC"), 0, phrase("PC apps can use the camera of the Mac")});
+    m_Items.append({Action::OpenCameras, Kind::Dropdown, CAMERA_ROW, QRectF(LEFT + 309, 306, 299, 44), "", 0, phrase("Choose the camera sent to the PC")});
 }
 
 void NotchMenu::setStatus(const Status& status)
@@ -252,7 +254,7 @@ void NotchMenu::openPage(Page page)
     // From one page to the other, without showing the menu in between
     m_Turn = m_Page == Page::Menu ? m_Turn : 0.34;
     m_Page = m_Side = page;
-    m_Closing = m_Sliding = false;
+    m_Closing = m_Sliding = m_Dropped = false;
     m_Height.target = sheetHeight();
     m_Hovered = m_Pressed = m_Focused = -1;
     m_Dirty = true;
@@ -305,6 +307,10 @@ void NotchMenu::closePage()
     if (!isInPage()) {
         return;
     }
+    if (m_Dropped) {
+        dropCameras(false);
+        return;
+    }
     m_Page = Page::Menu;
     m_Sliding = false;
     m_Closing = true;
@@ -340,6 +346,7 @@ bool NotchMenu::tune(Action action)
     case Action::OpenSettings: openSettings(); return true;
     case Action::OpenHealth: openHealth(); return true;
     case Action::OpenSound: openSound(); return true;
+    case Action::OpenCameras: dropCameras(!m_Dropped); return true;
     case Action::ClosePage: closePage(); return true;
     case Action::Bitrate: return true;
     case Action::Fps30: draft.fps = 30; break;
@@ -563,7 +570,7 @@ void NotchMenu::close()
 {
     m_PeekProgress = 0;
     m_Closing = true;
-    m_Sliding = false;
+    m_Sliding = m_Dropped = false;
     rest();
     m_Hovered = m_Pressed = m_Focused = -1;
     m_AnswerHovered = m_AnswerPressed = Action::None;
@@ -874,6 +881,9 @@ NotchMenu::Action NotchMenu::pointerReleased(const QPointF& point)
     int pressed = m_Pressed;
     m_Pressed = -1;
     m_Dirty = true;
+    if (m_Dropped && pressed < 0 && m_Hovered < 0) {
+        dropCameras(false);
+    }
     return pressed >= 0 && pressed == m_Hovered ? pick(pressed) : Action::None;
 }
 
@@ -890,7 +900,16 @@ NotchMenu::Action NotchMenu::keyPressed(Key key)
         return current < 0 ? Action::None : m_Items[current].kind == Kind::Slider && hasDraft() ? Action::ApplySettings : pick(current);
     }
 
-    if (m_Page == Page::Health && current < 0) {
+    if (m_Dropped) {
+        // Only the open list answers, from the line in use
+        const bool inside = current >= 0 && m_Items[current].action == Action::PickCamera;
+        const int step = !inside || key == Key::Left || key == Key::Right ? 0 : key == Key::Down ? 1 : -1;
+        for (int i = 0; i < m_Items.size(); i++) {
+            const Item& item = m_Items[i];
+            if (item.action == Action::PickCamera && (inside ? item.slot == m_Items[current].slot + step : isPicked(item))) m_Focused = i;
+        }
+    }
+    else if (m_Page == Page::Health && current < 0) {
         for (int i = 0; i < m_Items.size(); i++) {
             if (m_Items[i].row == HEALTH_ROW || (m_Items[i].action == Action::FixIt && isEnabled(m_Items[i]))) m_Focused = i;
         }
@@ -927,19 +946,21 @@ NotchMenu::Action NotchMenu::keyPressed(Key key)
     else {
         const int step = key == Key::Down ? 1 : -1;
         int row = m_Items[current].row + step;
-        auto usable = [&] {
-            return std::any_of(m_Items.begin(), m_Items.end(), [&](const Item& item) { return item.row == row && isEnabled(item); });
+        const double x = m_Items[current].rect.center().x();
+        // On the sound page, each column is on its own
+        auto fits = [&](const Item& item) {
+            return item.row == row && isEnabled(item) && (m_Page != Page::Sound || row == SOUND_ROW || std::abs(item.rect.center().x() - x) < 200);
         };
-        const int top = m_Page == Page::Settings ? SETTINGS_ROW : m_Page == Page::Health ? HEALTH_ROW : m_Page == Page::Sound ? SOUND_ROW : 0, bottom = top + 9;
+        auto usable = [&] { return std::any_of(m_Items.begin(), m_Items.end(), fits); };
+        const int top = m_Page == Page::Settings ? SETTINGS_ROW : m_Page == Page::Health ? HEALTH_ROW : m_Page == Page::Sound ? SOUND_ROW : 0, bottom = top + 10;
         while (row >= top && row <= bottom && !usable()) {
             row += step;
         }
-        double x = m_Items[current].rect.center().x();
         double best = 1e9;
         m_Focused = current;
         for (int i = 0; i < m_Items.size(); i++) {
             double distance = std::abs(m_Items[i].rect.center().x() - x);
-            if (m_Items[i].row == row && isEnabled(m_Items[i]) && distance < best && (m_Page != Page::Sound || distance < 200)) {
+            if (fits(m_Items[i]) && distance < best) {
                 best = distance;
                 m_Focused = i;
             }
@@ -988,7 +1009,8 @@ bool NotchMenu::isChecked(const Item& item) const
     case Action::Size1080: return m_Draft.size == 1080;
     case Action::ToggleSharpText: return m_Draft.sharpText;
     case Action::PickInput:
-    case Action::PickOutput: return isPicked(item);
+    case Action::PickOutput:
+    case Action::PickCamera: return isPicked(item);
     case Action::ToggleSound: return m_Status.sound;
     case Action::ToggleScroll: return m_Status.reverseScroll;
     default: return false;
@@ -1002,10 +1024,10 @@ bool NotchMenu::isShown(const Item& item) const
         return false;
     }
     if (item.kind == Kind::Device) {
-        return isInList(item);
+        return isEnabled(item) && isInList(item);
     }
     if (m_Page != Page::Menu) {
-        return isEnabled(item) || item.action == Action::ToggleSharpText || item.action == Action::ToggleMic;
+        return isEnabled(item) || item.action == Action::ToggleSharpText || item.action == Action::ToggleMic || item.action == Action::ToggleCamera;
     }
     if (item.kind == Kind::Player || item.kind == Kind::Round || item.action == Action::Snip || item.action == Action::SaveClip) {
         return isEnabled(item);
@@ -1022,12 +1044,16 @@ bool NotchMenu::isEnabled(const Item& item) const
         return false;
     }
     if (m_Page != Page::Menu) {
+        if (m_Dropped ? item.action != Action::PickCamera && item.action != Action::OpenCameras : item.action == Action::PickCamera) {
+            return false;
+        }
         switch (item.action) {
         case Action::UndoSettings:
         case Action::ApplySettings: return hasDraft();
         case Action::ToggleSharpText: return m_Status.canSharpText;
         case Action::ToggleIsland: return m_TopInset > 0;
-        case Action::ToggleMic: return m_Status.relay;
+        case Action::ToggleMic:
+        case Action::ToggleCamera: return m_Status.relay;
         case Action::FixIt: return m_Status.verdict.fix != Verdict::Fix::None;
         default: return true;
         }
@@ -1368,7 +1394,7 @@ double NotchMenu::pageProgress(int row) const
     if (pageOf(row) != m_Side) {
         return 0;
     }
-    const double start = 0.22 + std::min(row % 10, 4) * 0.08;
+    const double start = 0.22 + std::min(row >= SOUND_ROW ? row - SOUND_ROW : row % 10, 4) * 0.08;
     return (m_Page != Page::Menu ? smooth(start, start + 0.46, m_Turn) : smooth(0.4, 1, m_Turn)) * smooth(0, 1, m_Content);
 }
 
@@ -1521,9 +1547,12 @@ QImage NotchMenu::render(double scale, const QRectF& area)
                     (item.action == Action::FixIt && m_Status.verdict.fix == Verdict::Fix::None) || (item.action == Action::OpenSound && !canChooseSound())) {
                 continue;
             }
+            if (item.action == Action::PickCamera) {
+                continue; // over everything else, see paintCameras()
+            }
             const bool settings = pageOf(item.row) != Page::Menu;
             const bool draft = item.action == Action::UndoSettings || item.action == Action::ApplySettings;
-            const bool dim = ((item.row == 3 || item.row == SOUND_ROW + 1) && item.action != Action::ToggleSound && !m_Status.relay) || (item.action == Action::PreviousTrack && !m_Music.previous) ||
+            const bool dim = ((item.row == 3 || (settings && (item.action == Action::ToggleMic || item.action == Action::ToggleCamera))) && !m_Status.relay) || (item.action == Action::PreviousTrack && !m_Music.previous) ||
                              (item.action == Action::NextTrack && !m_Music.next) || (item.action == Action::ToggleSharpText && !m_Status.canSharpText);
             const double arrival = draft ? smooth(item.action == Action::ApplySettings ? 0.2 : 0.35, 1, m_DraftContent) : 1;
             page((settings ? pageProgress(item.row) : rowProgress(item.row)) * arrival, settings, [&] {
@@ -1531,7 +1560,11 @@ QImage NotchMenu::render(double scale, const QRectF& area)
                 paintItem(painter, i);
             });
         }
-        page(pageProgress(SOUND_ROW + 4), true, [&] { paintSoundEdges(painter); });
+        page(pageProgress(SOUND_ROW + 4), true, [&] {
+            paintListEdges(painter, MICS);
+            paintListEdges(painter, SPEAKERS);
+            paintCameras(painter);
+        });
     }
     return image;
 }
@@ -1657,7 +1690,7 @@ void NotchMenu::paintPageHeader(QPainter& painter) const
     const double left = LEFT + 54;
     painter.setPen(TEXT);
     painter.setFont(font(23, QFont::DemiBold));
-    drawLabel(painter, QRectF(left, 20, 250, 30), Qt::AlignLeft | Qt::AlignVCenter, m_Side == Page::Health ? phrase("PC status") : m_Side == Page::Sound ? phrase("Sound") : phrase("Settings"));
+    drawLabel(painter, QRectF(left, 20, 250, 30), Qt::AlignLeft | Qt::AlignVCenter, m_Side == Page::Health ? phrase("PC status") : m_Side == Page::Sound ? phrase("Sound and camera") : phrase("Settings"));
     painter.setPen(MUTED);
     painter.setFont(font(13, QFont::Normal));
     drawLabel(painter, QRectF(left, 50, 250, 20), Qt::AlignLeft | Qt::AlignVCenter, m_Status.title);
@@ -1984,6 +2017,9 @@ void NotchMenu::paintItem(QPainter& painter, int index) const
         break;
     case Kind::Device:
         paintDeviceLine(painter, item, rect);
+        break;
+    case Kind::Dropdown:
+        paintDropdown(painter, item);
         break;
     case Kind::Apply:
         painter.setBrush(mix(LIT, Qt::white, item.glow * 0.35));

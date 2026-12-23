@@ -111,7 +111,7 @@ jobs:
           # The picture only freezes now and then: every run counts
           for i in 2 3 4 5; do
             again=0; BLACKGLASS_VIDEO_DEMO=1 build/Blackglass.app/Contents/MacOS/Blackglass > build/video-$i.log 2>&1 || again=$?
-            echo "== run $i: code $again"; grep 'sent\|Brightness' build/video-$i.log || true
+            echo "== run $i: code $again"; grep 'sent\|Brightness\|lengths\|FAILED' build/video-$i.log || true
             [ $again = 0 ] || code=$again
           done
           grep -h 'Display link' $(ls -tr /tmp/Moonlight-*.log) || true

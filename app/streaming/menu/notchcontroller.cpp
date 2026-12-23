@@ -607,7 +607,8 @@ void NotchController::run(NotchMenu::Action action)
         break;
     case NotchMenu::Action::PickInput:
     case NotchMenu::Action::PickOutput:
-        m_Host->soundChosen(action == NotchMenu::Action::PickInput, m_Menu.pickedDevice());
+    case NotchMenu::Action::PickCamera:
+        m_Host->deviceChosen(action, m_Menu.pickedDevice());
         m_Menu.setStatus(m_Host->menuStatus());
         break;
     case NotchMenu::Action::ToggleKeyboard:

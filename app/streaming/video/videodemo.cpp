@@ -26,6 +26,16 @@ namespace {
 const int FPS = 60;
 const int FRAMES = 3 * FPS;
 
+// Says which check failed: the result alone does not
+bool check(bool good, const char* what)
+{
+    if (!good) {
+        printf("FAILED: %s\n", what);
+        fflush(stdout);
+    }
+    return good;
+}
+
 AVFrame* makeFrame(int width, int height, int index)
 {
     AVFrame* frame = av_frame_alloc();
@@ -159,13 +169,14 @@ static bool testClip()
     std::atomic<bool> saved {false};
     QString film;
     QImage picture;
-    Uint32 asked = 0, savedIn = 0;
+    Uint32 asked = 0, savedIn = 0, slowest = 0;
     {
         ClipRecorder clips;
         clips.setRunning(true);
         const Uint32 start = SDL_GetTicks();
         std::vector<int16_t> sound(240 * 2);
         for (int i = 0; SDL_GetTicks() - start < 5000; i++) {
+            const Uint32 turn = SDL_GetTicks();
             AVFrame* frame = makeFrame(2560, 1600, i);
             CVPixelBufferRef pixels = nullptr;
             CVPixelBufferCreate(nullptr, 2560, 1600, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, nullptr, &pixels);
@@ -186,6 +197,7 @@ static bool testClip()
                 ClipRecorder::addSound(sound.data(), 240, 2, false);
             }
             SDL_Delay(12);
+            slowest = std::max(slowest, SDL_GetTicks() - turn);
         }
         SDL_Delay(300);
         const bool ready = clips.hasClip();
@@ -219,11 +231,16 @@ static bool testClip()
         shortest = std::min(shortest, length);
         lengths++;
     }
-    printf("Clip: %d lengths, from %.2f to %.2f s\n", lengths, shortest, longest);
-    const bool together = lengths == 3 && longest - shortest < 0.3;
+    // The recorder lets the sound drift by 0.12 s, and nothing comes during a slow turn of this loop
+    const double allowed = 0.2 + 2 * slowest / 1000.0;
+    printf("Clip: %d lengths, from %.2f to %.2f s, %.2f s allowed\n", lengths, shortest, longest, allowed);
     QFile::copy(film, "build/clip.mp4");
     picture.save("build/clip.png");
-    return saved && !film.isEmpty() && QFileInfo(film).size() > 20000 && !picture.isNull() && together;
+    bool passed = check(saved && !film.isEmpty(), "the clip is saved");
+    passed = check(QFileInfo(film).size() > 20000, "the clip is not empty") && passed;
+    passed = check(!picture.isNull(), "the clip has a picture") && passed;
+    passed = check(lengths == 3, "the clip has a picture and a sound") && passed;
+    return check(longest - shortest < allowed, "the sound lasts as long as the picture") && passed;
 }
 
 int runVideoDemo()
@@ -281,7 +298,7 @@ int runVideoDemo()
                     first = shown;
                 }
                 // A virtual machine may be slow, but not slower when the mouse moves
-                passed = passed && shown >= FRAMES / 3 && shown >= first * 4 / 5;
+                passed = check(shown >= FRAMES / 3 && shown >= first * 4 / 5, phase.name) && passed;
             }
         }
         else {
@@ -294,7 +311,7 @@ int runVideoDemo()
     {
         NotchLayer layer(window);
         std::unique_ptr<IFFmpegRenderer> renderer(VTMetalRendererFactory::createRenderer(false));
-        passed = renderer->initialize(&params) && play(renderer.get(), {"Before new settings", 1280, 800, 1, 0}) >= FRAMES / 3 && passed;
+        passed = check(renderer->initialize(&params) && play(renderer.get(), {"Before new settings", 1280, 800, 1, 0}) >= FRAMES / 3, "before new settings") && passed;
         const int live = brightness("live", 100);
         layer.freezePicture();
         renderer.reset();
@@ -305,11 +322,11 @@ int runVideoDemo()
         layer.holdPicture();
         const int held = brightness("held", 300);
         layer.releasePicture();
-        passed = started && play(renderer.get(), {"Restart", 1280, 800, 1, 0}) >= FRAMES / 3 && passed;
+        passed = check(started && play(renderer.get(), {"Restart", 1280, 800, 1, 0}) >= FRAMES / 3, "restart") && passed;
         const int back = brightness("back", 100);
         printf("Brightness: live %d, frozen %d, new engine %d, back %d\n", live, frozen, held, back);
         if (live > 0) { // 0: this machine does not let us look at the screen
-            passed = passed && frozen > live / 4 && frozen < live && held > live / 4 && back > live * 3 / 4;
+            passed = check(frozen > live / 4 && frozen < live && held > live / 4 && back > live * 3 / 4, "the last image stays") && passed;
         }
     }
 
@@ -321,7 +338,7 @@ int runVideoDemo()
         {
             NotchLayer layer(refused);
             std::unique_ptr<IFFmpegRenderer> renderer(VTMetalRendererFactory::createRenderer(false));
-            passed = renderer->initialize(&its) && passed;
+            passed = check(renderer->initialize(&its), "the refused engine starts") && passed;
             layer.freezePicture();
             renderer.reset();
             layer.holdPicture();
@@ -335,5 +352,35 @@ int runVideoDemo()
 
     SDL_DestroyWindow(window);
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
+
+    // As when a lost connection comes back: everything closes and opens again in the same process, with another format
+    for (const int format : {VIDEO_FORMAT_H265_REXT8_444, VIDEO_FORMAT_H265, VIDEO_FORMAT_H265_REXT8_444}) {
+        passed = check(SDL_InitSubSystem(SDL_INIT_VIDEO) == 0, "the video starts again") && passed;
+        DECODER_PARAMETERS its = params;
+        its.videoFormat = format;
+        bool accelerated = false;
+        if (SDL_Window* hidden = StreamUtils::createTestWindow()) {
+            its.window = hidden;
+            its.testOnly = true;
+            its.vds = StreamingPreferences::VDS_FORCE_HARDWARE;
+            std::unique_ptr<IFFmpegRenderer> probe(VTMetalRendererFactory::createRenderer(true));
+            accelerated = probe->initialize(&its);
+            probe.reset();
+            SDL_DestroyWindow(hidden);
+        }
+        its = params;
+        its.videoFormat = format;
+        its.window = SDL_CreateWindow("Reopened", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 800,
+                                      SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_FULLSCREEN_DESKTOP | StreamUtils::getPlatformWindowFlags());
+        {
+            NotchLayer layer(its.window);
+            std::unique_ptr<IFFmpegRenderer> renderer(VTMetalRendererFactory::createRenderer(false));
+            passed = check(renderer->initialize(&its) && play(renderer.get(), {"Reopened", 1280, 800, 1, 0}, &layer) >= FRAMES / 3, "reopened") && passed;
+        }
+        SDL_DestroyWindow(its.window);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        printf("Closed and opened again with format 0x%x, hardware %s\n", format, accelerated ? "yes" : "no");
+        fflush(stdout);
+    }
     return passed ? 0 : 1;
 }
