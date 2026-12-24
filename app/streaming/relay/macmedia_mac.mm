@@ -10,8 +10,11 @@
 #include <QDir>
 #include <QFile>
 
+#include <QMutex>
+
 #include <atomic>
 #include <sys/xattr.h>
+#include <time.h>
 
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -238,32 +241,19 @@ static void videoEncoded(void* camera, void*, OSStatus status, VTEncodeInfoFlags
 
 struct MacMedia::Private {
     Events events;
-    AudioQueueRef mic = nullptr;
-    QString micId; // empty: the one of macOS
     BlackglassCamera* camera = nil;
 };
-
-static void soundReady(void* events, AudioQueueRef queue, AudioQueueBufferRef buffer, const AudioTimeStamp*, UInt32, const AudioStreamPacketDescription*)
-{
-    if (buffer->mAudioDataByteSize > 0) {
-        ((MacMedia::Events*)events)->sound(QByteArray((const char*)buffer->mAudioData, buffer->mAudioDataByteSize));
-    }
-    AudioQueueEnqueueBuffer(queue, buffer, 0, nullptr);
-}
 
 MacMedia::MacMedia(const Events& events) : d(new Private)
 {
     d->events = events;
     d->camera = [[BlackglassCamera alloc] initWithCallback:events.video];
-    MacSound::watchInput(events.micChanged);
     MacCamera::watch([camera = d->camera] { [camera follow]; });
 }
 
 MacMedia::~MacMedia()
 {
-    MacSound::watchInput({});
     MacCamera::watch({});
-    stopMic();
     [d->camera stopAndWait];
     [d->camera release];
     delete d;
@@ -293,15 +283,55 @@ void MacMedia::requestAccess(Device device, std::function<void(bool)> answered)
     [AVCaptureDevice requestAccessForMediaType:mediaType(device) completionHandler:^(BOOL granted) { answered(granted); }];
 }
 
-bool MacMedia::startMic()
+struct MacMic::Private {
+    QMutex lock; // of sound, which may be cut from another thread
+    std::function<void(const QByteArray&)> sound;
+    std::atomic<qint64> heardAt {0};
+    AudioQueueRef queue = nullptr;
+    QString id; // empty: the one of macOS
+    bool refused = false;
+};
+
+static qint64 now()
 {
-    if (d->mic != nullptr) {
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / NSEC_PER_MSEC;
+}
+
+MacMic::MacMic(std::function<void(const QByteArray&)> sound) : d(new Private)
+{
+    d->sound = std::move(sound);
+}
+
+MacMic::~MacMic()
+{
+    stop();
+    delete d;
+}
+
+void MacMic::silence()
+{
+    QMutexLocker locker(&d->lock);
+    d->sound = nullptr;
+}
+
+bool MacMic::start()
+{
+    if (d->queue != nullptr) {
         return true;
     }
-    if (access(Device::Mic) != Access::Granted) {
+    if (MacMedia::access(MacMedia::Device::Mic) != MacMedia::Access::Granted) {
         return false;
     }
+    if (open(MacSound::wanted(MacSound::Way::Input).id)) {
+        return true;
+    }
+    // Better the mic of macOS than none
+    return d->refused && open(QString());
+}
 
+// Empty: the one of macOS, which converts by itself either way
+bool MacMic::open(const QString& id)
+{
     AudioStreamBasicDescription format = {};
     format.mSampleRate = 48000;
     format.mFormatID = kAudioFormatLinearPCM;
@@ -311,47 +341,72 @@ bool MacMedia::startMic()
     format.mBytesPerFrame = format.mBytesPerPacket = 2;
     format.mFramesPerPacket = 1;
 
-    // With no device imposed, macOS takes the default input. It converts by itself either way.
-    OSStatus status = AudioQueueNewInput(&format, soundReady, &d->events, nullptr, nullptr, 0, &d->mic);
-    d->micId = MacSound::wanted(MacSound::Way::Input).id;
-    if (status == noErr && !d->micId.isEmpty()) {
-        CFStringRef id = d->micId.toCFString();
-        const OSStatus imposed = AudioQueueSetProperty(d->mic, kAudioQueueProperty_CurrentDevice, &id, sizeof(id));
-        CFRelease(id);
-        if (imposed != noErr) {
-            NSLog(@"Chosen microphone refused: %d", (int)imposed);
+    static const AudioQueueInputCallback ready = [](void* mic, AudioQueueRef queue, AudioQueueBufferRef buffer, const AudioTimeStamp*, UInt32, const AudioStreamPacketDescription*) {
+        Private* d = (Private*)mic;
+        if (buffer->mAudioDataByteSize > 0) {
+            d->heardAt = now();
+            QMutexLocker locker(&d->lock);
+            if (d->sound) {
+                d->sound(QByteArray((const char*)buffer->mAudioData, buffer->mAudioDataByteSize));
+            }
         }
+        AudioQueueEnqueueBuffer(queue, buffer, 0, nullptr);
+    };
+
+    const qint64 before = now();
+    d->heardAt = before;
+    d->id.clear();
+    d->refused = false;
+    OSStatus status = AudioQueueNewInput(&format, ready, d, nullptr, nullptr, 0, &d->queue);
+    if (status == noErr && !id.isEmpty()) {
+        CFStringRef device = id.toCFString();
+        status = AudioQueueSetProperty(d->queue, kAudioQueueProperty_CurrentDevice, &device, sizeof(device));
+        CFRelease(device);
+        d->id = id;
     }
     for (int i = 0; status == noErr && i < 6; i++) {
         AudioQueueBufferRef buffer;
-        status = AudioQueueAllocateBuffer(d->mic, SOUND_BYTES, &buffer);
+        status = AudioQueueAllocateBuffer(d->queue, SOUND_BYTES, &buffer);
         if (status == noErr) {
-            status = AudioQueueEnqueueBuffer(d->mic, buffer, 0, nullptr);
+            status = AudioQueueEnqueueBuffer(d->queue, buffer, 0, nullptr);
         }
     }
     if (status == noErr) {
-        status = AudioQueueStart(d->mic, nullptr);
+        status = AudioQueueStart(d->queue, nullptr);
     }
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Mic: %s (%d) in %d ms, %s", status == noErr ? "on" : "unavailable", (int)status, int(now() - before),
+                d->id.isEmpty() ? "the one of macOS" : "the chosen one");
     if (status != noErr) {
-        NSLog(@"Microphone unavailable: %d", (int)status);
-        stopMic();
+        stop();
+        if (!id.isEmpty()) {
+            d->id.clear();
+            d->refused = true;
+            MacSound::refuse(MacSound::Way::Input);
+        }
         return false;
     }
     return true;
 }
 
-void MacMedia::stopMic()
+void MacMic::stop()
 {
-    if (d->mic != nullptr) {
-        AudioQueueDispose(d->mic, true);
-        d->mic = nullptr;
+    if (d->queue != nullptr) {
+        const qint64 before = now();
+        AudioQueueDispose(d->queue, true);
+        d->queue = nullptr;
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Mic: off in %d ms", int(now() - before));
     }
 }
 
-bool MacMedia::isMicOutdated(bool standardChanged) const
+bool MacMic::isOutdated(bool standardChanged) const
 {
     const QString wanted = MacSound::wanted(MacSound::Way::Input).id;
-    return d->mic == nullptr || wanted != d->micId || (standardChanged && wanted.isEmpty());
+    return d->queue == nullptr || wanted != d->id || (standardChanged && wanted.isEmpty());
+}
+
+int MacMic::quietFor() const
+{
+    return int(now() - d->heardAt);
 }
 
 void MacMedia::startCamera()

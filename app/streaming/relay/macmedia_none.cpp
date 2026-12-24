@@ -6,9 +6,6 @@ MacMedia::~MacMedia() {}
 bool MacMedia::isSupported() { return false; }
 MacMedia::Access MacMedia::access(Device) { return Access::Denied; }
 void MacMedia::requestAccess(Device, std::function<void(bool)>) {}
-bool MacMedia::startMic() { return false; }
-void MacMedia::stopMic() {}
-bool MacMedia::isMicOutdated(bool) const { return false; }
 void MacMedia::startCamera() {}
 void MacMedia::stopCamera() {}
 void MacMedia::requestKeyframe() {}
@@ -24,3 +21,11 @@ void MacMedia::markDownloaded(const QString&) {}
 void MacMedia::showInFinder(const QString&) {}
 void MacMedia::openSettings(SettingsPane) {}
 void MacMedia::notify(const QString&, const QString&) {}
+
+MacMic::MacMic(std::function<void(const QByteArray&)>) : d(nullptr) {}
+MacMic::~MacMic() {}
+void MacMic::silence() {}
+bool MacMic::start() { return false; }
+void MacMic::stop() {}
+bool MacMic::isOutdated(bool) const { return false; }
+int MacMic::quietFor() const { return 0; }

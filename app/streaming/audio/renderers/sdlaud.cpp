@@ -3,6 +3,8 @@
 
 #include <Limelight.h>
 
+static const Uint32 REOPEN_MS = 3000;
+
 SdlAudioRenderer::SdlAudioRenderer()
     : m_AudioDevice(0),
       m_AudioBuffer(nullptr)
@@ -44,6 +46,7 @@ bool SdlAudioRenderer::prepareForPlayback(const OPUS_MULTISTREAM_CONFIGURATION* 
         m_AudioDevice = SDL_OpenAudioDevice(qPrintable(m_Output), 0, &want, &have, 0);
         if (m_AudioDevice == 0) {
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Chosen audio output refused: %s", SDL_GetError());
+            MacSound::refuse(MacSound::Way::Output);
             m_Output.clear();
         }
     }
@@ -78,6 +81,8 @@ bool SdlAudioRenderer::prepareForPlayback(const OPUS_MULTISTREAM_CONFIGURATION* 
                 "SDL audio driver: %s",
                 SDL_GetCurrentAudioDriver());
 
+    m_OpenedAt = SDL_GetTicks();
+
     // Start playback
     SDL_PauseAudioDevice(m_AudioDevice, 0);
 
@@ -102,7 +107,14 @@ SdlAudioRenderer::~SdlAudioRenderer()
 
 bool SdlAudioRenderer::isOutdated()
 {
-    return MacSound::takeOutputChange() && MacSound::wanted(MacSound::Way::Output).name != m_Output;
+    const MacSound::Change change = MacSound::takeOutputChange();
+    m_Moved = m_Moved || change != MacSound::Change::None;
+    // A choice is applied at once. Otherwise a headset that comes and goes would reopen it without end.
+    if (!m_Moved || (change != MacSound::Change::Chosen && !SDL_TICKS_PASSED(SDL_GetTicks(), m_OpenedAt + REOPEN_MS))) {
+        return false;
+    }
+    m_Moved = false;
+    return MacSound::wanted(MacSound::Way::Output).name != m_Output;
 }
 
 void* SdlAudioRenderer::getAudioBuffer(int*)

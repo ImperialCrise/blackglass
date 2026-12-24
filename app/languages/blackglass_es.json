@@ -328,6 +328,7 @@
   "Download finished": "Descarga terminada",
   "Game ready to play": "Juego listo para jugar",
   "The PC is done": "El PC ha terminado",
+  "%1 does not respond, the Mac takes over": "%1 no responde, el Mac toma el relevo",
   "Folders cannot be sent, zip them first": "Las carpetas no se envían, comprímelas antes",
   "open %1": "abrir %1",
   "No PC yet": "Aún no hay PC",

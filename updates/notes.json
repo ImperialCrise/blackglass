@@ -1,8 +1,8 @@
 {
-  "en": ["Choose your camera from the notch", "No more crash when the connection comes back", "Sharp text changes without closing the picture"],
-  "fr": ["Choisis ta caméra depuis l'encoche", "Plus de crash quand la connexion revient", "« Texte net » se change sans fermer l'image"],
-  "de": ["Kamera in der Notch auswählen", "Kein Absturz mehr, wenn die Verbindung zurückkommt", "Scharfer Text wechselt, ohne das Bild zu schließen"],
-  "es": ["Elige la cámara desde la muesca", "Ya no se cierra cuando vuelve la conexión", "El texto nítido cambia sin cerrar la imagen"],
-  "it": ["Scegli la camera dal notch", "Niente più crash quando torna la connessione", "Il testo nitido cambia senza chiudere l'immagine"],
-  "pt": ["Escolha a câmera pelo notch", "Sem travamento quando a conexão volta", "O texto nítido muda sem fechar a imagem"]
+  "en": ["Bluetooth headsets no longer restart the sound in a loop", "If macOS refuses a headset, the Mac takes over and tells you", "Large files from the PC arrive"],
+  "fr": ["Un casque Bluetooth ne relance plus le son en boucle", "Si macOS refuse un casque, le Mac prend le relais et te le dit", "Les gros fichiers du PC arrivent"],
+  "de": ["Bluetooth-Headsets starten den Ton nicht mehr endlos neu", "Lehnt macOS ein Headset ab, übernimmt der Mac und sagt es dir", "Große Dateien vom PC kommen an"],
+  "es": ["Los auriculares Bluetooth ya no reinician el sonido sin parar", "Si macOS rechaza unos auriculares, el Mac toma el relevo y te avisa", "Los archivos grandes del PC llegan"],
+  "it": ["Le cuffie Bluetooth non riavviano più l'audio in continuazione", "Se macOS rifiuta le cuffie, subentra il Mac e te lo dice", "I file grandi dal PC arrivano"],
+  "pt": ["Fones Bluetooth não reiniciam mais o som sem parar", "Se o macOS recusar o fone, o Mac assume e avisa você", "Arquivos grandes do PC chegam"]
 }

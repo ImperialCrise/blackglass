@@ -328,6 +328,7 @@
   "Download finished": "Téléchargement fini",
   "Game ready to play": "Jeu prêt à jouer",
   "The PC is done": "Le PC a fini",
+  "%1 does not respond, the Mac takes over": "%1 ne répond pas, le Mac prend le relais",
   "Folders cannot be sent, zip them first": "Les dossiers ne passent pas, zippe-les d'abord",
   "open %1": "ouvrir %1",
   "No PC yet": "Pas encore de PC",

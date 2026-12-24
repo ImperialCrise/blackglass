@@ -210,6 +210,7 @@ SOURCES += \
     streaming/relay/relaylink.cpp \
     streaming/relay/screenshotwatcher.cpp \
     streaming/relay/macbridge.cpp \
+    streaming/relay/mickeeper.cpp \
     streaming/displaymode.cpp \
     streaming/audio/audio.cpp \
     streaming/audio/renderers/sdlaud.cpp \
@@ -275,6 +276,7 @@ HEADERS += \
     streaming/relay/maccamera.h \
     streaming/menu/sounddevices.h \
     streaming/relay/macbridge.h \
+    streaming/relay/mickeeper.h \
     streaming/displaymode.h \
     streaming/screenfollower.h \
     streaming/audio/renderers/renderer.h \

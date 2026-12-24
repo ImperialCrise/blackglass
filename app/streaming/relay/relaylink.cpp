@@ -557,6 +557,9 @@ private:
                 if (m_ClipReady) {
                     m_Clip->write(message(ALIVE));
                 }
+                if (m_Inbox != nullptr && m_Inbox->isEncrypted()) {
+                    m_Inbox->write(message(ALIVE));
+                }
             }
         }
         else if (m_LastTry.elapsed() >= RETRY_MS) {

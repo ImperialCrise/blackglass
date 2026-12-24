@@ -14,11 +14,17 @@ public:
     static SoundList list(Way way);
     static void choose(Way way, const QString& id); // empty: follow macOS
 
-    // The chosen one if it is plugged in, otherwise nothing: macOS decides
+    // The chosen one if it is plugged in, otherwise nothing: macOS decides.
+    // One that has just left still counts for a few seconds: a Bluetooth headset does it when its mic turns on.
     static SoundDevice wanted(Way way);
-    // True once after something that may have changed the output
-    static bool takeOutputChange();
+    // macOS could not turn on the wanted one: it no longer is for a while, then for good after a few refusals.
+    // Choosing it again or plugging it back in gives it another chance.
+    static void refuse(Way way);
+    enum class Change { None, Devices, Standard, Chosen, Refused }; // Standard: macOS changed its own
+    // Once after something that may have changed the output
+    static Change takeOutputChange();
 
-    // Called when a device comes or goes, when macOS changes its own, or after choose()
-    static void watchInput(const std::function<void(bool standardChanged)>& changed);
+    // Called when a device comes or goes, when macOS changes its own, after choose(), or once per device after refuse()
+    static QString refusedName(); // of the last one
+    static void watchInput(const std::function<void(Change)>& changed);
 };

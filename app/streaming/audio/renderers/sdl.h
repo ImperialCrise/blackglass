@@ -26,6 +26,8 @@ private:
     SDL_AudioDeviceID m_AudioDevice;
     void* m_AudioBuffer;
     QString m_Output; // empty: the one of the system
+    bool m_Moved = false; // devices came or went, not looked at yet
+    Uint32 m_OpenedAt = 0;
     Uint32 m_FrameSize;
     Uint32 m_FrameDurationMs;
 };

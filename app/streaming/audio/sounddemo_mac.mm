@@ -3,6 +3,7 @@
 #include "streaming/relay/maccamera.h"
 #include "streaming/relay/macmedia.h"
 #include "streaming/relay/macsound.h"
+#include "streaming/relay/mickeeper.h"
 
 #include <CoreAudio/CoreAudio.h>
 #include <Foundation/Foundation.h>
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <thread>
 
 static const char TEST_NAME[] = "Blackglass test";
 static const char TEST_ID[] = "io.github.imperialcrise.blackglass.test";
@@ -139,7 +141,7 @@ static void testOutput()
     renderer = openOutput();
     check(renderer && play(*renderer, 300), "it plays again");
     AudioHardwareDestroyAggregateDevice(device);
-    check(renderer && !play(*renderer, 3000), "unplugging it is noticed");
+    check(renderer && !play(*renderer, 8000), "unplugging it is noticed");
     renderer.reset();
     renderer = openOutput();
     check(renderer && play(*renderer, 500), "the output of macOS takes over");
@@ -156,6 +158,93 @@ static void testOutput()
     check(within(3000, [] { return !lists(MacSound::Way::Output, true) && !lists(MacSound::Way::Output, false); }), "no longer chosen, it leaves the list");
 }
 
+// As a Bluetooth headset does when its mic turns on
+static AudioObjectID leaveAndComeBack(AudioObjectID device, const QString& basis, int away)
+{
+    AudioHardwareDestroyAggregateDevice(device);
+    SDL_Delay(away);
+    return addDevice(basis);
+}
+
+// What the picture waits for: never macOS
+static int slowestList(int milliseconds)
+{
+    Uint64 slowest = 0;
+    for (const Uint32 end = SDL_GetTicks() + milliseconds; !SDL_TICKS_PASSED(SDL_GetTicks(), end); SDL_Delay(5)) {
+        const Uint64 start = SDL_GetPerformanceCounter();
+        MacSound::list(MacSound::Way::Input);
+        MacSound::list(MacSound::Way::Output);
+        slowest = SDL_max(slowest, SDL_GetPerformanceCounter() - start);
+    }
+    return int(slowest * 1000 / SDL_GetPerformanceFrequency());
+}
+
+static void testHeadset()
+{
+    const SoundList inputs = MacSound::list(MacSound::Way::Input);
+    if (inputs.devices.isEmpty() || MacMedia::access(MacMedia::Device::Mic) != MacMedia::Access::Granted) {
+        SDL_Log("Sound: headset not tested, %s", inputs.devices.isEmpty() ? "there is no mic" : "macOS does not allow it here");
+        return;
+    }
+    const QString basis = inputs.devices.first().id;
+    AudioObjectID device = addDevice(basis);
+    within(3000, [] { return lists(MacSound::Way::Input, true); });
+    MacSound::choose(MacSound::Way::Input, TEST_ID);
+
+    std::atomic<int> bytes {0}, starts {0};
+    std::atomic<bool> live {false};
+    auto mic = std::make_shared<MacMic>([&](const QByteArray& samples) { bytes += samples.size(); });
+    {
+        MicKeeper keeper({[&, mic] { starts++; return mic->start(); }, [mic] { mic->stop(); },
+                          [mic](bool standard) { return mic->isOutdated(standard); }, [mic] { return mic->quietFor(); }},
+                         [&](bool on) { live = on; });
+        std::atomic<int> refusals {0};
+        MacSound::watchInput([&](MacSound::Change change) {
+            if (change == MacSound::Change::Refused) {
+                refusals++;
+                return;
+            }
+            keeper.changed(change == MacSound::Change::Chosen ? MicKeeper::Change::Chosen : MicKeeper::Change::Devices);
+        });
+        keeper.want(true);
+        check(within(5000, [&] { return live && bytes > 20000 && isInUse(device); }), "the mic of the headset is heard");
+        std::atomic<bool> moving {true};
+        std::thread moves([&] {
+            for (int i = 0; i < 6; i++) {
+                device = leaveAndComeBack(device, basis, 300);
+                SDL_Delay(700);
+            }
+            moving = false;
+        });
+        int slowest = 0;
+        while (moving) {
+            slowest = SDL_max(slowest, slowestList(200));
+        }
+        moves.join();
+        SDL_Log("Sound: 6 departures, %d mic start(s), lists in %d ms at worst", starts.load(), slowest);
+        check(starts <= 4, "a headset that comes and goes does not make the mic go round in circles");
+        check(slowest < 100, "the picture never waits for macOS");
+        bytes = 0;
+        check(within(20000, [&] { return bytes > 20000 && isInUse(device); }), "the mic of the headset is heard again");
+        const int before = starts;
+        SDL_Delay(6000);
+        check(starts == before, "then nothing moves any more");
+
+        MacSound::refuse(MacSound::Way::Input);
+        check(refusals == 1 && MacSound::refusedName() == TEST_NAME, "a refusal is told");
+        check(MacSound::wanted(MacSound::Way::Input).id.isEmpty() && MacSound::list(MacSound::Way::Input).chosen == TEST_ID, "a refused headset stays chosen without being used");
+        MacSound::choose(MacSound::Way::Input, TEST_ID);
+        check(MacSound::wanted(MacSound::Way::Input).id == TEST_ID, "choosing it again gives it another chance");
+        MacSound::refuse(MacSound::Way::Input);
+        check(!within(8000, [] { return !MacSound::wanted(MacSound::Way::Input).id.isEmpty(); })
+              && within(12000, [] { return !MacSound::wanted(MacSound::Way::Input).id.isEmpty(); }), "it is tried again by itself, later");
+        MacSound::watchInput({});
+        mic->silence();
+    }
+    MacSound::choose(MacSound::Way::Input, QString());
+    AudioHardwareDestroyAggregateDevice(device);
+}
+
 static void testInput()
 {
     const SoundList before = MacSound::list(MacSound::Way::Input);
@@ -168,28 +257,27 @@ static void testInput()
     check(device != kAudioObjectUnknown && within(3000, [] { return lists(MacSound::Way::Input, true); }), "a new mic shows up by itself");
 
     std::atomic<int> bytes {0}, changes {0};
-    MacMedia::Events events;
-    events.sound = [&](const QByteArray& samples) { bytes += samples.size(); };
-    events.video = [](const QByteArray&, bool) {};
-    events.micChanged = [&](bool) { changes++; };
-    MacMedia media(events);
+    MacSound::watchInput([&](MacSound::Change) { changes++; });
+    MacMic mic([&](const QByteArray& samples) { bytes += samples.size(); });
     auto hears = [&] {
         bytes = 0;
         return within(3000, [&] { return bytes > 20000; });
     };
-    check(media.startMic() && hears() && !isInUse(device), "without a choice, the mic of macOS is heard");
+    check(mic.start() && hears() && !isInUse(device), "without a choice, the mic of macOS is heard");
     changes = 0;
     MacSound::choose(MacSound::Way::Input, TEST_ID);
-    check(changes > 0 && media.isMicOutdated(false), "a choice is noticed");
-    media.stopMic();
-    check(media.startMic() && hears() && isInUse(device), "the chosen mic is heard");
+    check(changes > 0 && mic.isOutdated(false), "a choice is noticed");
+    mic.stop();
+    check(mic.start() && hears() && isInUse(device), "the chosen mic is heard");
     SDL_Delay(300);
-    check(!media.isMicOutdated(false) && !media.isMicOutdated(true), "it is not restarted for nothing");
+    check(!mic.isOutdated(false) && !mic.isOutdated(true), "it is not restarted for nothing");
     AudioHardwareDestroyAggregateDevice(device);
-    check(within(3000, [&] { return media.isMicOutdated(false); }), "unplugging it is noticed");
-    media.stopMic();
-    check(media.startMic() && hears(), "the mic of macOS takes over");
-    media.stopMic();
+    check(!mic.isOutdated(false), "a mic that has just left still counts");
+    check(within(8000, [&] { return mic.isOutdated(false); }), "unplugging it is noticed");
+    mic.stop();
+    check(mic.start() && hears(), "the mic of macOS takes over");
+    mic.stop();
+    MacSound::watchInput({});
     MacSound::choose(MacSound::Way::Input, QString());
 }
 
@@ -227,6 +315,7 @@ int runSoundDemo()
         MacSound::choose(MacSound::Way::Input, QString());
         testOutput();
         testInput();
+        testHeadset();
         testCameras();
         MacSound::choose(MacSound::Way::Output, output);
         MacSound::choose(MacSound::Way::Input, input);

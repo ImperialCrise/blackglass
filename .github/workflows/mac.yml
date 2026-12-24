@@ -138,7 +138,7 @@ jobs:
 
       - name: Test the choice of the mic and the output
         if: always()
-        timeout-minutes: 2
+        timeout-minutes: 4
         run: |
           code=0; BLACKGLASS_SOUND_DEMO=1 build/Blackglass.app/Contents/MacOS/Blackglass > build/sound.log 2>&1 || code=$?
           grep -h 'Sound:\|audio' "$(ls -t /tmp/Moonlight-*.log | head -1)" || cat build/sound.log

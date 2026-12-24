@@ -1,6 +1,7 @@
 #pragma once
 
 #include "macmedia.h"
+#include "mickeeper.h"
 #include "relaylink.h"
 #include "screenshotwatcher.h"
 #include "streaming/menu/pcnews.h"
@@ -163,5 +164,7 @@ private:
 
     std::unique_ptr<RelayLink> m_Link;
     std::unique_ptr<MacMedia> m_Media;
+    std::shared_ptr<MacMic> m_Mic; // outlives us if macOS blocks it
+    std::unique_ptr<MicKeeper> m_MicKeeper;
     std::unique_ptr<ScreenshotWatcher> m_Screenshots;
 };

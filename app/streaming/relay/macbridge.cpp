@@ -1,4 +1,5 @@
 #include "macbridge.h"
+#include "macsound.h"
 #include "settings/phrases.h"
 
 #include "SDL_compat.h"
@@ -43,18 +44,7 @@ MacBridge::MacBridge(const QString& host, const RelayLink::Identity& identity, S
 {
     m_ClipWorker.setMaxThreadCount(1); // in copy order
     MacMedia::Events media;
-    media.sound = [this](const QByteArray& samples) { m_Link->sendSound(samples); };
     media.video = [this](const QByteArray& image, bool keyframe) { m_Link->sendVideo(image, keyframe); };
-    media.micChanged = [this](bool standard) {
-        m_Link->post([this, standard] {
-            if (!m_Media->isMicOutdated(standard)) {
-                return;
-            }
-            m_Media->stopMic();
-            m_MicLive = false;
-            reapply();
-        });
-    };
 
     RelayLink::Events link;
     link.connection = [this](bool connected) {
@@ -119,6 +109,24 @@ MacBridge::MacBridge(const QString& host, const RelayLink::Identity& identity, S
 
     m_Link = std::make_unique<RelayLink>(host, RelayLink::PORT, identity, link);
     m_Media = std::make_unique<MacMedia>(media);
+
+    // Never from the link thread: a headset can block it for so long that the PC believes the Mac is gone
+    m_Mic = std::make_shared<MacMic>([this](const QByteArray& samples) { m_Link->sendSound(samples); });
+    const std::shared_ptr<MacMic> mic = m_Mic;
+    m_MicKeeper = std::make_unique<MicKeeper>(MicKeeper::Mic {
+        [mic] { return mic->start(); }, [mic] { mic->stop(); },
+        [mic](bool standard) { return mic->isOutdated(standard); }, [mic] { return mic->quietFor(); }
+    }, [this](bool live) {
+        m_MicLive = live;
+        wakeMainLoop();
+    });
+    MacSound::watchInput([this](MacSound::Change change) {
+        if (change == MacSound::Change::Refused) {
+            return notice(phrase("%1 does not respond, the Mac takes over").arg(MacSound::refusedName().left(24)));
+        }
+        m_MicKeeper->changed(change == MacSound::Change::Chosen ? MicKeeper::Change::Chosen
+                           : change == MacSound::Change::Standard ? MicKeeper::Change::Standard : MicKeeper::Change::Devices);
+    });
     m_Link->setUsbMouseWanted(options.usbMouse);
     m_Link->setClipboardShared(options.clipboard);
     m_Link->setInbox(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation), MacMedia::markDownloaded);
@@ -135,6 +143,9 @@ MacBridge::~MacBridge()
     m_ClipWorker.waitForDone();
     // The link first: only it can turn the mic or camera back on
     m_Link->stop();
+    MacSound::watchInput({});
+    m_Mic->silence();
+    m_MicKeeper.reset();
     m_Media.reset();
     m_Link.reset();
     m_Input->setLocalCursor(-1);
@@ -381,12 +392,7 @@ void MacBridge::apply(bool micWanted, bool cameraWanted)
     m_MicWanted = micWanted;
     m_CameraWanted = cameraWanted;
 
-    if (micWanted && m_MicAllowed) {
-        m_MicLive = m_Media->startMic();
-    }
-    else if (m_MicLive.exchange(false)) {
-        m_Media->stopMic();
-    }
+    m_MicKeeper->want(micWanted && m_MicAllowed);
 
     if (cameraWanted && m_CameraAllowed && MacMedia::access(MacMedia::Device::Camera) == MacMedia::Access::Granted) {
         if (!m_CameraLive.exchange(true)) {
@@ -504,6 +510,9 @@ void MacBridge::applyAnswer(MacMedia::Device device)
     case Answer::Granted:
         notice(mic ? phrase("Mic ready") : phrase("Camera ready"));
         m_Link->post([this] { reapply(); });
+        if (mic) {
+            m_MicKeeper->changed(MicKeeper::Change::Chosen); // without waiting for the next try
+        }
         break;
     case Answer::Refused:
         mic ? setMic(false) : setCamera(false);

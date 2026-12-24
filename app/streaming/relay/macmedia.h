@@ -17,9 +17,7 @@ public:
 
     // Called from the macOS capture threads
     struct Events {
-        std::function<void(const QByteArray&)> sound; // mono, 48 kHz, 16 bits
         std::function<void(const QByteArray&, bool keyframe)> video; // H.264
-        std::function<void(bool standard)> micChanged; // chosen, plugged or unplugged; standard: macOS changed its own
     };
 
     explicit MacMedia(const Events& events);
@@ -32,11 +30,6 @@ public:
     // The answer arrives later, on a macOS thread
     static void requestAccess(Device device, std::function<void(bool granted)> answered);
 
-    // The mic chosen in the notch, otherwise the one of macOS. Call from a single thread.
-    bool startMic();
-    void stopMic();
-    // After micChanged: false if the right mic is already on
-    bool isMicOutdated(bool standardChanged) const;
     void startCamera();
     void stopCamera();
     void requestKeyframe();
@@ -65,6 +58,28 @@ public:
     static void chooseFiles(SDL_Window* window, std::function<void(const QStringList&)> chosen);
 
 private:
+    struct Private;
+    Private* d;
+};
+
+// The mic chosen in the notch, otherwise the one of macOS. All but silence() from a single thread, which macOS may block for seconds.
+class MacMic
+{
+public:
+    explicit MacMic(std::function<void(const QByteArray&)> sound); // mono, 48 kHz, 16 bits; from a macOS thread
+    ~MacMic();
+    MacMic(const MacMic&) = delete;
+    MacMic& operator=(const MacMic&) = delete;
+
+    void silence(); // nothing is passed on any more, even if the mic is still on
+    bool start();
+    void stop();
+    bool isOutdated(bool standardChanged) const; // false if the right mic is already on
+    int quietFor() const; // milliseconds since the last sound
+
+private:
+    bool open(const QString& id);
+
     struct Private;
     Private* d;
 };

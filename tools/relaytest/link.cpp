@@ -1,5 +1,6 @@
 // Makes the Mac's real link talk to the PC's real relay (built with --features trial).
-// Usage: link <trial identity folder> [discreet]. "discreet" leaves the Windows cursor alone.
+// Usage: link <trial identity folder> [discreet | slow <port>]. "discreet" leaves the Windows cursor alone,
+// "slow" only sends a file through slow.py: it has to survive a transfer longer than every silence limit.
 #include "../../app/streaming/relay/relaylink.h"
 #include "../../app/streaming/relay/screenshotwatcher.h"
 
@@ -77,6 +78,27 @@ int main(int argc, char** argv)
         QMutexLocker locker(&newsLock);
         return std::count_if(news.begin(), news.end(), [&](const QJsonObject& one) { return one["kind"] == kind; });
     };
+
+    if (argc > 3 && QByteArray(argv[2]) == "slow") {
+        QTemporaryDir downloads;
+        const QByteArray content(40 * 1000 * 1000, 'b');
+        QDir(dir).mkpath("to-mac");
+        QFile out(dir + "to-mac/slow.dat");
+        if (out.open(QIODevice::WriteOnly)) out.write(content);
+        out.close();
+        RelayLink link("127.0.0.1", quint16(atoi(argv[3])), identity("cacert.pem", "mac"), events);
+        link.setInbox(downloads.path(), [](const QString&) {});
+        link.setWishes({{"files", true}});
+        QElapsedTimer transfer;
+        transfer.start();
+        link.start();
+        const bool arrived = waitFor([&] { QMutexLocker locker(&newsLock); return !received.isEmpty(); }, 25000);
+        std::printf("     40 MB in %lld ms\n", (long long)transfer.elapsed());
+        check("a long transfer goes to its end", arrived && load(downloads.filePath("slow.dat")) == content);
+        QThread::msleep(300);
+        QDir(dir + "to-mac").removeRecursively(); // made by this trial
+        return s_Failures != 0;
+    }
 
     check("harmless names", RelayLink::safeName("../../.ssh/a:b\n") == "_.._.ssh_a_b_" && RelayLink::safeName("...") == "file" &&
                             RelayLink::safeName(QString::fromUtf8("Été 2.pdf")) == QString::fromUtf8("Été 2.pdf"));

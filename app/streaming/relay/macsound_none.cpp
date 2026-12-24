@@ -4,5 +4,7 @@
 SoundList MacSound::list(Way) { return SoundList(); }
 void MacSound::choose(Way, const QString&) {}
 SoundDevice MacSound::wanted(Way) { return SoundDevice(); }
-bool MacSound::takeOutputChange() { return false; }
-void MacSound::watchInput(const std::function<void(bool)>&) {}
+MacSound::Change MacSound::takeOutputChange() { return Change::None; }
+void MacSound::watchInput(const std::function<void(Change)>&) {}
+void MacSound::refuse(Way) {}
+QString MacSound::refusedName() { return QString(); }
